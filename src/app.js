@@ -261,6 +261,7 @@
     if (!e) return;
     if (!base) { toast('The size of this item in a grid is unknown, so it cannot be placed.'); return; }
     DRAG = { cap: ev.target, el: null, box: e, gsrc: node, row0: null, srcGrid: null, hand: true, id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, base: base, rot: false, started: false, valid: false, col: 0, row: 0, tgt: null, prev: null, ghost: null, lx: ev.clientX, ly: ev.clientY, gx: base[0] * CELLPX / 2, gy: base[1] * CELLPX / 2 };
+    eqPrep(DRAG, e.path);
   }
   // dropping an item from the box: a new row like Add item, with every saved property of the item carried along (written when the edited copy is created)
   function boxPlace(d) {
@@ -392,7 +393,7 @@
   /* ---------- item icons (read from the installed game on demand; nothing is copied or stored) ---------- */
   var STEAM_DEFAULT = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Road to Vostok', GD_AUTO = false, gameDir = '', IC = { pack: null, idx: null, url: {}, busy: null, fail: '', close: null };
   // one folder for everything: the mods folder is the "mods" folder inside the game folder
-  var APP_VER = '1.3.0';   // fallback only; the real version is read from the app at startup (keep it equal to package.json)
+  var APP_VER = '1.4.0';   // fallback only; the real version is read from the app at startup (keep it equal to package.json)
   function setGame(dir) { gameDir = dir || ''; modsDir = gameDir ? j(gameDir, 'mods') : ''; }
   function pckReader(file, size) {
     var fh = null, q = Promise.resolve();
@@ -600,7 +601,7 @@
   function charHtml(t, m, ext) {
     var map = function (k) { return ids(t.get(m, k), 'SubResource').map(function (i) { return slotInfo(t, ext, i); }); }, eq = map('equipment').filter(Boolean).sort(function (a, b) { return eqIdx(a.slot) - eqIdx(b.slot); });
     CUR_CID = INV_CID; var inv = map('inventory'); CUR_CID = '';
-    return '<h2>Character</h2><div class="invlayout"><div class="ilcol"><h3>Equipment</h3><div class="cbody"><div class="ctab"><h3>Equipped</h3>' + itemTable(rowsHtml(eq, false)) + '</div><div class="cgwrap">' + eqPanelHtml(eq) + (EDIT_ON ? eqBarHtml() : '') + '</div></div></div>' +
+    return '<h2>Character</h2><div class="invlayout"><div class="ilcol"><h3>Equipment</h3><div class="cbody"><div class="ctab"><h3>Equipped</h3>' + itemTable(rowsHtml(eq, false), EDIT_ON) + '</div><div class="cgwrap">' + eqPanelHtml(eq) + (EDIT_ON ? eqBarHtml() : '') + '</div></div></div>' +
       '<div class="ilcol carried"><h3>Carried &middot; ' + inv.length + ' items &middot; ' + INV_W + '&times;' + INV_H + ' grid</h3>' + (EDIT_ON ? addBarHtml(CUR_FILE, INV_CID, INV_W, INV_H, 'Carried items') : '') + '<div class="cbody"><div class="ctab"><h3>Carried</h3>' + itemTable(rowsHtml(inv, true), EDIT_ON) + '</div><div class="cgwrap">' + gridHtml({ dims: [INV_W, INV_H], items: inv }) + '</div></div></div>' +
       '<div class="insp">' + (EDIT_ON ? INSP_EDIT : INSP_VIEW) + '</div></div>';
   }
@@ -670,7 +671,7 @@
     if (!m || +m[1] < 1 || +m[2] < 1 || +m[1] > 12 || +m[2] > 16) return null;
     MODSZ[path] = [+m[1], +m[2]]; saveModSizes(); return MODSZ[path];
   }
-  var invLine = function (e) { return e.weapon ? weaponLine(e) : e.add && e.boxId ? e.name + ': from the Rescue box to ' + e.cname + ' (column ' + (e.col + 1) + ', row ' + (e.row + 1) + (e.rot ? ', turned' : '') + ')' : e.add && e.from ? e.name + ': moved from ' + e.fromName + ' to ' + e.cname + ' (column ' + (e.col + 1) + ', row ' + (e.row + 1) + (e.rot ? ', turned' : '') + ')' : e.add ? '+ ' + e.name + (e.amount > 1 ? ' \u00d7' + e.amount : '') + ' \u2192 ' + e.cname + (e.slot ? ' (' + e.slot + ' slot' + (e.att && e.att.length ? ', with ' + e.att.map(function (a) { return Tres.itemName(a); }).join(', ') : '') + ')' : ' (column ' + (e.col + 1) + ', row ' + (e.row + 1) + ')') : e.remove ? e.name + ': remove' : e.name + ': ' + [e.cond !== undefined ? 'condition ' + e.condFrom + ' \u2192 ' + e.cond : '', e.amt !== undefined ? 'quantity ' + e.amtFrom + ' \u2192 ' + e.amt : '', e.gx !== undefined ? 'moved from column ' + (e.fromGx / CELL + 1) + ', row ' + (e.fromGy / CELL + 1) + ' to column ' + (e.gx / CELL + 1) + ', row ' + (e.gy / CELL + 1) + (e.rot !== e.fromRot ? (e.rot ? ', turned' : ', turned back') : '') : ''].filter(Boolean).join(', '); };
+  var invLine = function (e) { return e.weapon ? weaponLine(e) : e.add && e.slot && (e.boxId || e.from) ? e.name + ': ' + (e.boxId ? 'from the Rescue box' : 'moved from ' + e.fromName) + ' to the ' + e.slot.replace('_', ' ') + ' slot' : e.add && e.boxId ? e.name + ': from the Rescue box to ' + e.cname + ' (column ' + (e.col + 1) + ', row ' + (e.row + 1) + (e.rot ? ', turned' : '') + ')' : e.add && e.from ? e.name + ': moved from ' + e.fromName + ' to ' + e.cname + ' (column ' + (e.col + 1) + ', row ' + (e.row + 1) + (e.rot ? ', turned' : '') + ')' : e.add ? '+ ' + e.name + (e.amount > 1 ? ' \u00d7' + e.amount : '') + ' \u2192 ' + e.cname + (e.slot ? ' (' + e.slot + ' slot' + (e.att && e.att.length ? ', with ' + e.att.map(function (a) { return Tres.itemName(a); }).join(', ') : '') + ')' : ' (column ' + (e.col + 1) + ', row ' + (e.row + 1) + ')') : e.remove ? e.name + ': remove' : e.name + ': ' + [e.cond !== undefined ? 'condition ' + e.condFrom + ' \u2192 ' + e.cond : '', e.amt !== undefined ? 'quantity ' + e.amtFrom + ' \u2192 ' + e.amt : '', e.gx !== undefined ? 'moved from column ' + (e.fromGx / CELL + 1) + ', row ' + (e.fromGy / CELL + 1) + ' to column ' + (e.gx / CELL + 1) + ', row ' + (e.gy / CELL + 1) + (e.rot !== e.fromRot ? (e.rot ? ', turned' : ', turned back') : '') : ''].filter(Boolean).join(', '); };
   // plans every page's pending changes on top of each other (so two pages can change the same file) and writes ONE edited copy
   async function createBatch() {
     var ie = collectInvEdits().concat(collectAdds(), collectWeaponEdits()), qe = collectQuestEdits(), ce = collectEdits();
@@ -899,6 +900,9 @@
   function gDragPos(d, x, y) {
     d.lx = x; d.ly = y;
     d.ghost.style.left = (x - d.gx) + 'px'; d.ghost.style.top = (y - d.gy) + 'px';
+    var eqs = eqTarget(x, y);
+    if (eqs) { d.eq = eqs; d.tgt = null; d.valid = false; d.prev.hidden = true; eqMark(d, eqs); return; }
+    d.eq = null; eqMark(d, null);
     var tgt = gTarget(x, y); d.tgt = tgt;
     if (!tgt) { d.valid = false; d.prev.hidden = true; return; }
     if (d.prev.parentNode !== tgt) tgt.appendChild(d.prev);
@@ -912,10 +916,12 @@
   }
   function gDragEnd(commit) {
     var d = DRAG; if (!d) return; DRAG = null;
+    eqMark(null, null);
     if (d.prev) d.prev.remove();
     if (d.ghost) d.ghost.remove();
     if (d.el) d.el.classList.remove('lift');
     if (!d.started || !commit) return;
+    if (d.eq) { eqDrop(d); return; }   // dropped on an equipment slot
     if (!d.tgt) return;   // dropped on nothing: just put it down again
     if (!d.valid) { toast(d.tgt !== d.srcGrid && !gBar(d.tgt) ? 'Turn on Edit mode on that page to drop items there.' : 'It does not fit there.'); return; }
     if (d.box) { boxPlace(d); return; }   // an item from the Rescue box
@@ -923,10 +929,76 @@
     if (d.tgt === d.srcGrid) { if (gMove(d.el, d.col, d.row, d.rot) && d.hand) releaseHand(); return; }
     xMove(d.el, d.row0, d.tgt, d.col, d.row, d.rot).then(function (ok) { if (ok && d.hand) releaseHand(); });
   }
+  /* ---------- dropping an item onto an equipment slot (Inventory page, Edit mode): the same rules as the Equip bar ---------- */
+  // reads which slots the item fits from the game files (the same item data the Equip bar uses); d.slots: undefined while reading, null when unknown
+  function eqPrep(d, path) {
+    d.path = path; d.slots = undefined; d.def = null; d.slotsP = null; d.eq = null;
+    if (!/^res:\/\/Items\//i.test(path || '') || !gameDir || IC.fail) { d.slots = null; return; }
+    d.slotsP = (async function () {
+      try { await iconPack(); var def = await Pck.itemDef(IC.pack, path); d.def = def && def.ok ? def : null; d.slots = d.def ? (d.def.slots || []) : null; } catch (e) { d.slots = null; }
+      if (DRAG === d && d.started) eqMark(d, d.eq || null);
+    })();
+  }
+  // why this item cannot go into this slot ('' = it can); the wording matches the Equip bar
+  function eqSlotProblem(d, el) {
+    var slot = el.dataset.slot, label = slot.replace('_', ' '), wrap = el.closest('.cgwrap');
+    if (!wrap || !wrap.querySelector('.eqbar')) return 'Turn on Edit mode on that page to equip items.';
+    if (d.slots === undefined) return 'Still reading the item from the game files. Try again.';
+    if (d.slots === null) return gameDir ? 'This item cannot be equipped from here (modded items, and items the game files do not list, are not supported).' : 'Set the game folder in Settings first: the allowed slots come from the game files.';
+    if (d.slots.indexOf(slot) === -1) return 'This item does not go in the ' + label + ' slot.';
+    if (el.classList.contains('new') || document.querySelector('#view tr.ea[data-slot="' + slot + '"]')) return 'This slot already has a pending item. Cancel it first.';
+    if (el.classList.contains('has') && !el.classList.contains('rm')) return 'The ' + label + ' slot is in use. Remove its item first (the \u00d7 on the slot).';
+    return '';
+  }
+  function eqTarget(x, y) {
+    var all = document.elementsFromPoint(x, y);
+    for (var i = 0; i < all.length; i++) { var s = all[i].closest && all[i].closest('#view > section.pg:not([hidden]) .eqgrid .eqs'); if (s) return s; }
+    return null;
+  }
+  // green outline on the slots this item can go into, dimmed on the others, a heavier outline on the one under the pointer
+  function eqMark(d, hot) {
+    document.querySelectorAll('#view .eqgrid .eqs').forEach(function (s) {
+      var show = !!(d && d.started && d.slots !== undefined), bad = show && !!eqSlotProblem(d, s);
+      s.classList.toggle('dok', show && !bad); s.classList.toggle('dno', show && bad); s.classList.toggle('dhot', !!hot && s === hot);
+    });
+  }
+  function restoreSlot(eb) { eb.innerHTML = eb.dataset.old || ''; eb.className = eb.dataset.oldc || 'eqs eqe'; delete eb.dataset.aid; delete eb.dataset.old; delete eb.dataset.oldc; fillIcons(); }
+  // a dropped item becomes a pending row like Equip, with everything about the item carried along (from a saved item, or from the Rescue box)
+  async function eqDrop(d) {
+    var box = d.eq; if (d.slots === undefined && d.slotsP) await d.slotsP;
+    var msg = eqSlotProblem(d, box); if (msg) { toast(msg); return; }
+    var slot = box.dataset.slot, wrap = box.closest('.cgwrap'), bar = wrap.querySelector('.eqbar'), tb = bar.closest('.cbody').querySelector('table.itm tbody');
+    var bx = d.box || null, row = d.row0 || null, el = d.el || null, srcBar = null;
+    var path = bx ? bx.path : (row && row.dataset.path) || '', nm = Tres.itemName(path), cat = catOf(path);
+    if (!bx) {
+      if (!row || !row.classList.contains('er')) { toast('This item is not saved yet. Move it inside its container, or remove it and add it again.'); return; }
+      var sg = el && el.closest('.cgrid'); srcBar = el ? (sg && gBar(sg)) : { dataset: { cname: 'Loose items (' + String(row.dataset.file || '').replace(/\.tres$/i, '') + ')' } };
+      if (!srcBar) { toast('Turn on Edit mode on both pages to move items between containers.'); return; }
+      try { if (await holdsItems(row)) { toast('This item holds other items, so it cannot be moved yet.'); return; } } catch (e) { toast('Could not read the item from the save: ' + niceErr(e)); return; }
+      msg = eqSlotProblem(d, box); if (msg) { toast(msg); return; }
+    }
+    var c = row && row.querySelector('[data-w="c"]'), a = row && row.querySelector('[data-w="a"]'), aid = 'a' + (++AID);
+    var condAttr = bx ? bx.cond : (c && c.value !== row.dataset.ci ? c.value : 'x'), amtAttr = bx ? bx.amt : (a && a.value !== row.dataset.ai ? a.value : 'x');   // 'x' = take it from the saved item
+    var condShow = bx ? (+bx.cond > 0 ? Math.round(+bx.cond) + '%' : '\u2013') : (c ? c.value + '%' : '\u2013'), amtShow = bx ? (+bx.amt > 0 ? Math.round(+bx.amt) : '') : (a ? a.value : '');
+    placeRow(tb, '<tr class="ea" data-aid="' + aid + '" data-file="' + esc(bar.dataset.file) + '" data-cid="' + EQ_CID + '" data-cname="Equipment" data-slot="' + esc(slot) + '" data-att="" data-path="' + esc(path) + '" data-name="' + esc(nm) + '" data-gx="0" data-gy="0" data-rot="0" data-amt="' + esc(amtAttr) + '" data-cond="' + esc(condAttr) + '" data-cat="' + esc(cat) + '" data-q="' + esc(nm.toLowerCase()) + '"><td><span class="ib"><img class="ico" data-ic="' + esc(path) + '" alt="" hidden>' + glyph(cat) + '</span>' + esc(nm) + ' <span class="tag man">' + (bx ? 'FROM BOX' : 'MOVED') + '</span><div class="meta">' + esc(slot.replace('_', ' ')) + ' slot</div></td><td class="meta">' + esc(cat) + '</td><td>' + condShow + '</td><td>' + amtShow + '</td><td><button data-act="sh-cancel">Cancel</button></td></tr>');
+    var nr = tb.querySelector('tr.ea[data-aid="' + aid + '"]'); if (!nr) { toast('Could not equip the item there.'); return; }
+    if (bx) { nr.dataset.bid = bx.id; nr.dataset.box = JSON.stringify(bx); nr.dataset.fromName = 'the Rescue box'; }
+    else { nr.dataset.fromFile = row.dataset.file; nr.dataset.fromSid = row.dataset.sid; nr.dataset.fromName = srcBar.dataset.cname; }
+    box.dataset.old = box.innerHTML; box.dataset.oldc = box.className; box.dataset.aid = aid; box.className = 'eqs has new';
+    box.innerHTML = '<img data-ic="' + esc(path) + '" alt="" hidden>' + glyph(cat) + '<span class="eqn">' + esc(nm) + '</span>';
+    if (!bx) {
+      row.dataset.away = aid; row.classList.add('away'); row.classList.remove('held');
+      if (el) { el.dataset.away = aid; el.hidden = true; el.classList.remove('sel'); }
+      MOVES.push({ el: el || row, x: { row: row, newRow: nr, newEl: document.createElement('i'), slotBox: box } });
+      if (d.hand) releaseHand();
+    }
+    schedPending(); fillIcons(); refreshInsp();
+  }
   function gStartDrag(ev, el, row, hand) {
     var grid = el && el.closest('.cgrid'), r = grid && grid.getBoundingClientRect(), b = el && gBox(el), base = el ? gBase(el, row) : HELD.base, rot = el ? gRot(el, row) : false;
     DRAG = { cap: ev.target, el: el, row0: row, srcGrid: grid, hand: !!hand, id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, base: base, rot: rot, started: false, valid: false, col: 0, row: 0, tgt: null, prev: null, ghost: null, lx: ev.clientX, ly: ev.clientY,
       gx: hand ? base[0] * CELLPX / 2 : ev.clientX - (r.left + grid.clientLeft) - b.col * CELLPX, gy: hand ? base[1] * CELLPX / 2 : ev.clientY - (r.top + grid.clientTop) - b.row * CELLPX };
+    eqPrep(DRAG, (row && row.dataset.path) || (el && el.dataset.path) || '');
   }
   // the browser's own image dragging would grab the icon and cancel our drag (it only lets go on a double click), so switch it off on grids
   document.addEventListener('click', function (ev) { var sm = ev.target.closest && ev.target.closest('.autog > summary'); if (sm) setTimeout(function () { localStorage.setItem('snap_auto_open', sm.parentNode.open ? '1' : '0'); }, 0); });
@@ -1011,7 +1083,8 @@
   function xUndo(x, el) {
     var row = x.row, loose = el.tagName === 'TR', grid = !loose && el.closest('.cgrid'), base = !loose && gBase(el, row), rot = !loose && gRot(el, row), col = Math.round(+row.dataset.gx / CELL), rw = Math.round(+row.dataset.gy / CELL);
     if (!loose && !(el.dataset.wasbad === '1') && !gFits(grid, el, col, rw, rot ? base[1] : base[0], rot ? base[0] : base[1])) { toast('Cannot undo: something else is on the old spot now.'); return false; }
-    x.newEl.remove(); x.newRow.remove();
+    if (x.slotBox) restoreSlot(x.slotBox); else x.newEl.remove();
+    x.newRow.remove();
     delete row.dataset.away; row.classList.remove('away');
     if (!loose) { delete el.dataset.away; el.hidden = false; }
     schedPending(); refreshInsp(); return true;
@@ -1019,7 +1092,7 @@
   function xUndoRow(newRow) {
     var m = MOVES.filter(function (q) { return q.x && q.x.newRow === newRow; })[0], row = document.querySelector('tr.er[data-away="' + newRow.dataset.aid + '"]'), el = document.querySelector('.gi[data-away="' + newRow.dataset.aid + '"]');
     if (!row) { newRow.remove(); schedPending(); return; }
-    if (xUndo(m ? m.x : { row: row, newRow: newRow, newEl: document.querySelector('.gi.new[data-aid="' + newRow.dataset.aid + '"]') || document.createElement('i') }, el || row)) MOVES = MOVES.filter(function (q) { return q !== m; });
+    if (xUndo(m ? m.x : { row: row, newRow: newRow, newEl: document.querySelector('.gi.new[data-aid="' + newRow.dataset.aid + '"]') || document.createElement('i'), slotBox: document.querySelector('.eqs[data-aid="' + newRow.dataset.aid + '"]') }, el || row)) MOVES = MOVES.filter(function (q) { return q !== m; });
   }
   // the size a loose item would take in a grid (base game: from the game files; modded: the size you entered, asked for if missing)
   async function looseSize(path) {

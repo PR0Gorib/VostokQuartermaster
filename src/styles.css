@@ -202,6 +202,8 @@ pre.dg:empty{display:none}
 .cgrid{user-select:none;-webkit-user-select:none}
 .gi.moved{border-color:var(--ok)}
 .gi.drag{z-index:20;opacity:.85;cursor:grabbing;box-shadow:0 4px 14px #000a}
+.eqs.dok{outline:2px solid var(--ok);outline-offset:-2px}.eqs.dno{opacity:.45}
+.eqs.dok.dhot{outline-width:3px;background:#6f9ec433}.eqs.dno.dhot{opacity:1;outline:3px solid var(--danger);outline-offset:-3px;background:#ef5b6233}
 .gdrop{position:absolute;box-sizing:border-box;pointer-events:none;border:2px solid;z-index:15}
 .gdrop.ok{border-color:var(--ok);background:#6f9ec433}.gdrop.bad{border-color:var(--danger);background:#ef5b6233}
 .gi img,.eqs img{-webkit-user-drag:none;user-drag:none;pointer-events:none}
@@ -258,7 +260,7 @@ button.rl{background:none;border:0;padding:0 4px;color:var(--mut);text-decoratio
   --amber:#8a6410;--rust-text:#8f2a31;--warn-bg:#fbf1d6;--warn-text:#6e5210;--iron-bg:#9b2a30;--danger:#c2262f;--danger-text:#b3202a}
 /* the dark look inside item grids, slots and portraits, whatever the theme */
 .cgrid,.tb,.hand .hbox,.rbtray .rbi,.gi.ghost{--bg:#121314;--panel:#1b1d20;--line:#2d3034;--text:#e9e7e2;--mut:#9a9ea4;--ok:#6f9ec4;--rust:#a83a40;--rust-text:#e9e7e2;--amber:#d4ae55;--deep:#0d0e10;--ok-bg:#1a2430;--bad-bg:#40272a;--danger:#ef5b62;--danger-text:#ff9296;color:#e9e7e2}
-:root[data-theme="light"] .wbuild{--bg:#121314;--panel:#1b1d20;--line:#2d3034;--text:#e9e7e2;--mut:#9a9ea4;--ok:#6f9ec4;--rust:#a83a40;--rust-text:#e9e7e2;--deep:#0d0e10;--danger:#ef5b62;--danger-text:#ff9296;color:#e9e7e2;background:#0d0e10;border-radius:8px}
+:root[data-theme="light"] .wbuild{--bg:#121314;--panel:#1b1d20;--line:#2d3034;--text:#e9e7e2;--mut:#9a9ea4;--ok:#6f9ec4;--rust:#a83a40;--rust-text:#e9e7e2;--deep:#0d0e10;--danger:#ef5b62;--danger-text:#ff9296;color:#e9e7e2;background:#0d0e10;border-radius:8px;box-shadow:0 0 0 12px #0d0e10;margin:24px auto 18px}
 :root[data-theme="light"] .ib,:root[data-theme="light"] .ti{background:#0d0e10;border-radius:4px;--mut:#9a9ea4}
 .tag.dk{background:#6b4a14;border-color:#d4ae55;color:#fff;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
 #themebtn{width:100%;text-align:left;font-size:12.5px;margin-bottom:10px;color:var(--mut)}#themebtn:hover{color:var(--text)}

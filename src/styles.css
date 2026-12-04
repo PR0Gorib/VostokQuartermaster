@@ -202,6 +202,7 @@ pre.dg:empty{display:none}
 .cgrid{user-select:none;-webkit-user-select:none}
 .gi.moved{border-color:var(--ok)}
 .gi.drag{z-index:20;opacity:.85;cursor:grabbing;box-shadow:0 4px 14px #000a}
+.eqs.away button{display:none}
 .eqs.dok{outline:2px solid var(--ok);outline-offset:-2px}.eqs.dno{opacity:.45}
 .eqs.dok.dhot{outline-width:3px;background:#6f9ec433}.eqs.dno.dhot{opacity:1;outline:3px solid var(--danger);outline-offset:-3px;background:#ef5b6233}
 .gdrop{position:absolute;box-sizing:border-box;pointer-events:none;border:2px solid;z-index:15}

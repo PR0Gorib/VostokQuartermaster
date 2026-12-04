@@ -393,7 +393,7 @@
   /* ---------- item icons (read from the installed game on demand; nothing is copied or stored) ---------- */
   var STEAM_DEFAULT = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Road to Vostok', GD_AUTO = false, gameDir = '', IC = { pack: null, idx: null, url: {}, busy: null, fail: '', close: null };
   // one folder for everything: the mods folder is the "mods" folder inside the game folder
-  var APP_VER = '1.4.0';   // fallback only; the real version is read from the app at startup (keep it equal to package.json)
+  var APP_VER = '1.3.0';   // fallback only; the real version is read from the app at startup (keep it equal to package.json)
   function setGame(dir) { gameDir = dir || ''; modsDir = gameDir ? j(gameDir, 'mods') : ''; }
   function pckReader(file, size) {
     var fh = null, q = Promise.resolve();
@@ -900,7 +900,7 @@
   function gDragPos(d, x, y) {
     d.lx = x; d.ly = y;
     d.ghost.style.left = (x - d.gx) + 'px'; d.ghost.style.top = (y - d.gy) + 'px';
-    var eqs = eqTarget(x, y);
+    var eqs = eqTarget(x, y); if (eqs && eqs === d.slotSrc) eqs = null;
     if (eqs) { d.eq = eqs; d.tgt = null; d.valid = false; d.prev.hidden = true; eqMark(d, eqs); return; }
     d.eq = null; eqMark(d, null);
     var tgt = gTarget(x, y); d.tgt = tgt;
@@ -925,7 +925,7 @@
     if (!d.tgt) return;   // dropped on nothing: just put it down again
     if (!d.valid) { toast(d.tgt !== d.srcGrid && !gBar(d.tgt) ? 'Turn on Edit mode on that page to drop items there.' : 'It does not fit there.'); return; }
     if (d.box) { boxPlace(d); return; }   // an item from the Rescue box
-    if (!d.el) { xMove(null, d.row0, d.tgt, d.col, d.row, d.rot, d.base).then(function (ok) { if (ok) releaseHand(); }); return; }   // a loose item
+    if (!d.el) { xMove(null, d.row0, d.tgt, d.col, d.row, d.rot, d.base).then(function (ok) { if (ok && d.slotSrc) { slotAway(d.slotSrc, d.row0); MOVES[MOVES.length - 1].x.srcSlot = d.slotSrc; } if (ok && !d.slotSrc) releaseHand(); }); return; }   // a loose item
     if (d.tgt === d.srcGrid) { if (gMove(d.el, d.col, d.row, d.rot) && d.hand) releaseHand(); return; }
     xMove(d.el, d.row0, d.tgt, d.col, d.row, d.rot).then(function (ok) { if (ok && d.hand) releaseHand(); });
   }
@@ -933,9 +933,10 @@
   // reads which slots the item fits from the game files (the same item data the Equip bar uses); d.slots: undefined while reading, null when unknown
   function eqPrep(d, path) {
     d.path = path; d.slots = undefined; d.def = null; d.slotsP = null; d.eq = null;
-    if (!/^res:\/\/Items\//i.test(path || '') || !gameDir || IC.fail) { d.slots = null; return; }
+    if (!/^res:\/\/Items\//i.test(path || '') || !gameDir || IC.fail) { d.slots = null; if (d.slotSrc) { d.base = MODSZ[path] || null; if (d.base) { d.gx = d.base[0] * CELLPX / 2; d.gy = d.base[1] * CELLPX / 2; } } return; }
     d.slotsP = (async function () {
       try { await iconPack(); var def = await Pck.itemDef(IC.pack, path); d.def = def && def.ok ? def : null; d.slots = d.def ? (d.def.slots || []) : null; } catch (e) { d.slots = null; }
+      if (d.slotSrc) { d.base = (d.def && d.def.size) || MODSZ[path] || null; if (d.base) { d.gx = d.base[0] * CELLPX / 2; d.gy = d.base[1] * CELLPX / 2; } }
       if (DRAG === d && d.started) eqMark(d, d.eq || null);
     })();
   }
@@ -963,6 +964,16 @@
     });
   }
   function restoreSlot(eb) { eb.innerHTML = eb.dataset.old || ''; eb.className = eb.dataset.oldc || 'eqs eqe'; delete eb.dataset.aid; delete eb.dataset.old; delete eb.dataset.oldc; fillIcons(); }
+  // dragging an equipped item out of its slot (Edit mode): it moves to the grid you drop it on, or to another free slot, and keeps everything about it
+  function slotStartDrag(ev, es) {
+    var wrap = es.closest('.cgwrap'), row = document.querySelector('#view tr.er[data-slot="' + es.dataset.slot + '"]');
+    if (!wrap || !wrap.querySelector('.eqbar') || !row) return;
+    var g = document.createElement('div'), im = es.querySelector('img'); g.innerHTML = (im ? im.outerHTML : '') + glyph(row.dataset.cat || '');
+    DRAG = { cap: ev.target, el: null, row0: row, slotSrc: es, gsrc: g, srcGrid: null, hand: true, id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, base: undefined, rot: false, started: false, valid: false, col: 0, row: 0, tgt: null, prev: null, ghost: null, lx: ev.clientX, ly: ev.clientY, gx: 0, gy: 0 };
+    eqPrep(DRAG, row.dataset.path || '');
+  }
+  function slotAway(es, row) { es.classList.add('rm', 'away'); es.classList.remove('sel'); es.dataset.away = row.dataset.away; }
+  function slotBack(es) { es.classList.remove('rm', 'away'); delete es.dataset.away; }
   // a dropped item becomes a pending row like Equip, with everything about the item carried along (from a saved item, or from the Rescue box)
   async function eqDrop(d) {
     var box = d.eq; if (d.slots === undefined && d.slotsP) await d.slotsP;
@@ -972,7 +983,7 @@
     var path = bx ? bx.path : (row && row.dataset.path) || '', nm = Tres.itemName(path), cat = catOf(path);
     if (!bx) {
       if (!row || !row.classList.contains('er')) { toast('This item is not saved yet. Move it inside its container, or remove it and add it again.'); return; }
-      var sg = el && el.closest('.cgrid'); srcBar = el ? (sg && gBar(sg)) : { dataset: { cname: 'Loose items (' + String(row.dataset.file || '').replace(/\.tres$/i, '') + ')' } };
+      var sg = el && el.closest('.cgrid'); srcBar = el ? (sg && gBar(sg)) : { dataset: { cname: row.dataset.slot ? 'Equipment' : 'Loose items (' + String(row.dataset.file || '').replace(/\.tres$/i, '') + ')' } };
       if (!srcBar) { toast('Turn on Edit mode on both pages to move items between containers.'); return; }
       try { if (await holdsItems(row)) { toast('This item holds other items, so it cannot be moved yet.'); return; } } catch (e) { toast('Could not read the item from the save: ' + niceErr(e)); return; }
       msg = eqSlotProblem(d, box); if (msg) { toast(msg); return; }
@@ -989,8 +1000,9 @@
     if (!bx) {
       row.dataset.away = aid; row.classList.add('away'); row.classList.remove('held');
       if (el) { el.dataset.away = aid; el.hidden = true; el.classList.remove('sel'); }
-      MOVES.push({ el: el || row, x: { row: row, newRow: nr, newEl: document.createElement('i'), slotBox: box } });
-      if (d.hand) releaseHand();
+      MOVES.push({ el: el || row, x: { row: row, newRow: nr, newEl: document.createElement('i'), slotBox: box, srcSlot: d.slotSrc || null } });
+      if (d.slotSrc) slotAway(d.slotSrc, row);
+      if (d.hand && !d.slotSrc) releaseHand();
     }
     schedPending(); fillIcons(); refreshInsp();
   }
@@ -1006,6 +1018,7 @@
   document.addEventListener('pointerdown', function (ev) {
     if (ev.button !== 0 || DRAG || !ev.target.closest) return;
     var rb = ev.target.closest('.rbtray .rbi'); if (rb) { boxStartDrag(ev, rb); return; }
+    var es = ev.target.closest('#view .eqgrid .eqs.has:not(.new):not(.rm)'); if (es && !ev.target.closest('button')) { slotStartDrag(ev, es); return; }
     var hb = ev.target.closest('.hbox');
     if (hb && HELD && (HELD.el || HELD.row).isConnected) { gStartDrag(ev, HELD.el, HELD.row, true); return; }
     var el = ev.target.closest('#view .cgrid:not(.eqgrid) .gi'); if (!el || el.hidden) return;
@@ -1018,6 +1031,7 @@
       if (Math.abs(ev.clientX - d.x0) < 4 && Math.abs(ev.clientY - d.y0) < 4) return;
       if (d.el && d.el.classList.contains('unk')) { DRAG = null; askModSize(d.el.dataset.path).then(function (sz) { if (sz) layoutGrids(); }); return; }   // modded item: its size must be entered first
       if (!d.hand && d.srcGrid.dataset.est === '1') { DRAG = null; toast('This container\'s size is unknown (modded furniture), so items in it cannot be moved.'); return; }
+      if (d.slotSrc) { if (d.slotsP && d.base === undefined) return; if (!d.base) { DRAG = null; toast('The size of this item in a grid is unknown, so it cannot be moved out of its slot.'); return; } }
       d.started = true; if (d.el) d.el.classList.add('lift'); d.prev = document.createElement('div'); d.prev.hidden = true; gGhost(d);
       try { (d.cap || d.el).setPointerCapture(d.id); } catch (e) { /* not needed */ }
     }
@@ -1061,7 +1075,7 @@
     return !!b && ids(inner(t.get(b, 'storage')), 'SubResource').length > 0;
   }
   async function xMove(el, row, grid, col, rw, rot, base0) {
-    var bar = gBar(grid), srcGrid = el && el.closest('.cgrid'), srcBar = el ? (srcGrid && gBar(srcGrid)) : { dataset: { cname: 'Loose items (' + String(row.dataset.file || '').replace(/\.tres$/i, '') + ')' } }, tb = bar && bar.parentNode.querySelector('table.itm tbody');
+    var bar = gBar(grid), srcGrid = el && el.closest('.cgrid'), srcBar = el ? (srcGrid && gBar(srcGrid)) : { dataset: { cname: row.dataset.slot ? 'Equipment' : 'Loose items (' + String(row.dataset.file || '').replace(/\.tres$/i, '') + ')' } }, tb = bar && bar.parentNode.querySelector('table.itm tbody');
     if (!bar || !tb || !srcBar) { toast('Turn on Edit mode on both pages to move items between containers.'); return false; }
     if (!row.classList.contains('er')) { toast('This item is not saved yet. Move it inside its container, or remove it and add it again.'); return false; }
     var base = base0 || gBase(el, row), w = rot ? base[1] : base[0], h = rot ? base[0] : base[1];
@@ -1084,6 +1098,7 @@
     var row = x.row, loose = el.tagName === 'TR', grid = !loose && el.closest('.cgrid'), base = !loose && gBase(el, row), rot = !loose && gRot(el, row), col = Math.round(+row.dataset.gx / CELL), rw = Math.round(+row.dataset.gy / CELL);
     if (!loose && !(el.dataset.wasbad === '1') && !gFits(grid, el, col, rw, rot ? base[1] : base[0], rot ? base[0] : base[1])) { toast('Cannot undo: something else is on the old spot now.'); return false; }
     if (x.slotBox) restoreSlot(x.slotBox); else x.newEl.remove();
+    if (x.srcSlot) slotBack(x.srcSlot);
     x.newRow.remove();
     delete row.dataset.away; row.classList.remove('away');
     if (!loose) { delete el.dataset.away; el.hidden = false; }
@@ -1092,7 +1107,7 @@
   function xUndoRow(newRow) {
     var m = MOVES.filter(function (q) { return q.x && q.x.newRow === newRow; })[0], row = document.querySelector('tr.er[data-away="' + newRow.dataset.aid + '"]'), el = document.querySelector('.gi[data-away="' + newRow.dataset.aid + '"]');
     if (!row) { newRow.remove(); schedPending(); return; }
-    if (xUndo(m ? m.x : { row: row, newRow: newRow, newEl: document.querySelector('.gi.new[data-aid="' + newRow.dataset.aid + '"]') || document.createElement('i'), slotBox: document.querySelector('.eqs[data-aid="' + newRow.dataset.aid + '"]') }, el || row)) MOVES = MOVES.filter(function (q) { return q !== m; });
+    if (xUndo(m ? m.x : { row: row, newRow: newRow, newEl: document.querySelector('.gi.new[data-aid="' + newRow.dataset.aid + '"]') || document.createElement('i'), slotBox: document.querySelector('.eqs[data-aid="' + newRow.dataset.aid + '"]'), srcSlot: document.querySelector('.eqs.away[data-away="' + newRow.dataset.aid + '"]') }, el || row)) MOVES = MOVES.filter(function (q) { return q !== m; });
   }
   // the size a loose item would take in a grid (base game: from the game files; modded: the size you entered, asked for if missing)
   async function looseSize(path) {

@@ -1910,8 +1910,9 @@
     var pl = P[place] = P[place] || {};
     list.forEach(function (s) {
       if (!s) return;
-      var it = pl[s.name] = pl[s.name] || { n: 0, cat: s.cat || '' };
+      var key = s.path || ('n:' + s.name), it = pl[key] = pl[key] || { key: key, path: s.path || '', name: s.name, cat: s.cat || '', n: 0, one: [] };
       it.n += s.cat === 'Weapons' ? 1 : Math.max(1, Math.round(+s.qty || 0));
+      it.one.push({ c: +s.cond || 0, a: +s.qty || 0 });
     });
   }
   function cmpPlaces(S) {
@@ -1970,14 +1971,67 @@
     });
     return out;
   }
-  function cmpItemLines(a, b) {
-    var out = [], names = {};
-    Object.keys(a || {}).concat(Object.keys(b || {})).forEach(function (n) { names[n] = 1; });
-    Object.keys(names).sort(function (x, y) { return (((b && b[x]) || (a && a[x])).cat || '').localeCompare(((b && b[y]) || (a && a[y])).cat || '') || x.localeCompare(y); }).forEach(function (n) {
-      var x = (a && a[n] && a[n].n) || 0, y = (b && b[n] && b[n].n) || 0;
-      if (x !== y) out.push({ name: n, from: x, to: y });
+  // items as icons: what was added and removed overall, what only moved, what changed condition, and the same per place
+  function cmpItems(pa, pb) {
+    var places = {}, info = {}, delta = {}, out = { overall: { add: [], rem: [] }, moves: [], cond: [], places: [] };
+    Object.keys(pa).concat(Object.keys(pb)).forEach(function (p) { places[p] = 1; });
+    Object.keys(places).forEach(function (p) {
+      var a = pa[p] || {}, b = pb[p] || {}, ks = {}; Object.keys(a).concat(Object.keys(b)).forEach(function (k) { ks[k] = 1; });
+      Object.keys(ks).forEach(function (k) {
+        var x = (a[k] && a[k].n) || 0, y = (b[k] && b[k].n) || 0; info[k] = info[k] || a[k] || b[k];
+        if (x !== y) (delta[k] = delta[k] || {})[p] = { from: x, to: y, d: y - x, left: y - x };
+        if (a[k] && b[k] && a[k].n === 1 && b[k].n === 1) {   // one of it on both sides: compare its condition (and the ammo in a weapon)
+          var u = a[k].one[0], v = b[k].one[0], cc = (u.c > 0 || v.c > 0) && Math.abs(v.c - u.c) >= 1, am = a[k].cat === 'Weapons' && Math.abs(v.a - u.a) >= 1;
+          if (cc || am) out.cond.push({ key: k, place: p, c0: u.c, c1: v.c, a0: u.a, a1: v.a, cc: cc, am: am });
+        }
+      });
     });
-    return out;
+    Object.keys(delta).forEach(function (k) {
+      var ps = Object.keys(delta[k]), net = ps.reduce(function (n, p) { return n + delta[k][p].d; }, 0);
+      if (net > 0) out.overall.add.push({ key: k, qty: net }); else if (net < 0) out.overall.rem.push({ key: k, qty: -net });
+      var rem = ps.filter(function (p) { return delta[k][p].left < 0; }), add = ps.filter(function (p) { return delta[k][p].left > 0; });   // match what left one place with what arrived in another
+      rem.forEach(function (r) { add.forEach(function (a) { var q = Math.min(-delta[k][r].left, delta[k][a].left); if (q > 0) { out.moves.push({ key: k, from: r, to: a, qty: q }); delta[k][r].left += q; delta[k][a].left -= q; } }); });
+    });
+    Object.keys(places).sort().forEach(function (p) {
+      var pl = { name: p, tag: !pa[p] ? 'new container' : !pb[p] ? 'gone' : '', add: [], rem: [] };
+      Object.keys(delta).forEach(function (k) { var e = delta[k][p]; if (!e || !e.left) return; (e.left > 0 ? pl.add : pl.rem).push({ key: k, qty: Math.abs(e.left), whole: e.left === e.d, from: e.from, to: e.to }); });
+      if (pl.add.length || pl.rem.length) out.places.push(pl);
+    });
+    out.info = info; return out;
+  }
+  function cmpTiles(R, list, cls, tipOf, badgeOf) {
+    var tile = function (x) {
+      var it = R.info[x.key], g = glyph(it.cat || '').replace(/ title="[^"]*"/, '');
+      return '<span class="ci ' + cls + '" title="' + esc(tipOf(x, it)) + '">' + (/^res:\/\/Items\//i.test(it.path || '') ? '<img data-ic="' + esc(it.path) + '" alt="" hidden>' : '') + g + (badgeOf(x) ? '<b class="cb">' + esc(badgeOf(x)) + '</b>' : '') + '</span>';
+    };
+    return list.slice().sort(function (a, b) { var x = R.info[a.key], y = R.info[b.key]; return (x.cat || '').localeCompare(y.cat || '') || x.name.localeCompare(y.name); }).map(tile).join('');
+  }
+  function cmpItemsHtml(R) {
+    var addTip = function (x, it) { return it.name + ': +' + x.qty + (x.whole ? ' (' + (x.from || 'none') + ' \u2192 ' + x.to + ')' : ''); }, remTip = function (x, it) { return it.name + ': \u2212' + x.qty + (x.whole ? ' (' + x.from + ' \u2192 ' + (x.to || 'none') + ')' : ''); };
+    var addB = function (x) { return x.qty > 1 ? '+' + x.qty : ''; }, remB = function (x) { return x.qty > 1 ? '\u2212' + x.qty : ''; };
+    var row = function (label, cls, tiles) { return tiles ? '<div class="crow"><span class="clab ' + cls + '">' + label + '</span><div class="tiles">' + tiles + '</div></div>' : ''; };
+    var html = '', n = 0;
+    var oa = cmpTiles(R, R.overall.add, 'add', addTip, addB), orr = cmpTiles(R, R.overall.rem, 'rem', remTip, remB);
+    if (oa || orr) html += '<div class="cbt">Overall, whole save <span class="meta">(items that only moved are not counted)</span></div>' + row('Added', 'add', oa) + row('Removed', 'rem', orr);
+    else if (R.moves.length) html += '<div class="cbt">Overall, whole save</div><div class="meta">Nothing came in or went out: the items were only moved.</div>';
+    if (R.moves.length) {
+      var g = {}, order = []; R.moves.forEach(function (m) { var k = m.from + '\u0000' + m.to; if (!g[k]) { g[k] = { from: m.from, to: m.to, list: [] }; order.push(k); } g[k].list.push(m); n += 1; });
+      html += '<div class="cbt">Moved between places</div>' + order.map(function (k) { var x = g[k]; return '<div class="crow"><span class="clab mv">' + esc(x.from) + ' \u2192 ' + esc(x.to) + '</span><div class="tiles">' + cmpTiles(R, x.list, 'mv', function (m, it) { return it.name + (m.qty > 1 ? ' \u00d7' + m.qty : '') + ': ' + m.from + ' \u2192 ' + m.to; }, function (m) { return m.qty > 1 ? '\u00d7' + m.qty : ''; }) + '</div></div>'; }).join('');
+    }
+    if (R.cond.length) {
+      n += R.cond.length;
+      html += '<div class="cbt">Condition changed</div><div class="crow"><div class="tiles">' + cmpTiles(R, R.cond, 'ch', function (x, it) {
+        var bits = []; if (x.cc) bits.push('condition ' + Math.round(x.c0) + '% \u2192 ' + Math.round(x.c1) + '%'); if (x.am) bits.push('ammo ' + Math.round(x.a0) + ' \u2192 ' + Math.round(x.a1));
+        return it.name + ': ' + bits.join(', ') + ' (' + x.place + ')'; }, function (x) { return x.cc ? Math.round(x.c1) + '%' : String(Math.round(x.a1)); }) + '</div></div>';
+    }
+    n += R.places.reduce(function (c, p) { return c + p.add.length + p.rem.length; }, 0);   // the overall row is not counted: it only sums what is listed below
+    if (R.places.length) {
+      html += '<div class="cbt">By place</div>' + R.places.map(function (p) {
+        var cnt = p.add.length + p.rem.length, tag = p.tag === 'new container' ? ' <span class="tag man">new container</span>' : p.tag ? ' <span class="tag">gone</span>' : '';
+        return '<details' + (cnt <= 24 ? ' open' : '') + '><summary>' + esc(p.name) + tag + ' <span class="meta">&middot; ' + (p.add.length ? p.add.length + ' added' : '') + (p.add.length && p.rem.length ? ', ' : '') + (p.rem.length ? p.rem.length + ' removed' : '') + '</span></summary>' + row('Added', 'add', cmpTiles(R, p.add, 'add', addTip, addB)) + row('Removed', 'rem', cmpTiles(R, p.rem, 'rem', remTip, remB)) + '</details>';
+      }).join('');
+    }
+    return { html: html, n: n };
   }
   async function cmpHtml(ida, idb, la, lb) {
     var dir = function (id) { return id === 'live' ? saveDir : j(j(bakDir, id), 'data'); };
@@ -1987,15 +2041,8 @@
     var stats = cmpStats(A, B), tasks = cmpTasks(A, B);
     var li = function (a, b, c) { return '<li><b>' + esc(a) + '</b> ' + esc(b) + (c ? ' <span class="meta">' + esc(c) + '</span>' : '') + '</li>'; };
     if (stats.length) { total += stats.length; html += '<h3>Character and world</h3><ul class="cl">' + stats.map(function (s) { return li(s[0], s[1] + ' \u2192 ' + s[2]); }).join('') + '</ul>'; }
-    var places = {}; Object.keys(pa.items).concat(Object.keys(pb.items)).forEach(function (p) { places[p] = 1; });
-    var blocks = Object.keys(places).sort().map(function (p) {
-      var lines = cmpItemLines(pa.items[p], pb.items[p]); if (!lines.length) return '';
-      total += lines.length;
-      var tag = !pa.items[p] ? ' <span class="tag man">new container</span>' : !pb.items[p] ? ' <span class="tag">gone</span>' : '';
-      return '<details' + (lines.length <= 12 ? ' open' : '') + '><summary>' + esc(p) + tag + ' <span class="meta">&middot; ' + lines.length + ' item' + (lines.length === 1 ? '' : 's') + ' changed</span></summary><ul class="cl">' +
-        lines.map(function (x) { var d = x.to - x.from; return li(x.name, (x.from ? x.from : 'none') + ' \u2192 ' + (x.to ? x.to : 'none'), (d > 0 ? '+' : '') + d); }).join('') + '</ul></details>';
-    }).filter(Boolean);
-    if (blocks.length) html += '<h3>Items</h3>' + blocks.join('');
+    var R = cmpItems(pa.items, pb.items), ih = cmpItemsHtml(R); total += ih.n;
+    if (ih.html) html += '<h3>Items</h3>' + ih.html;
     var fl = [], fk = {}; Object.keys(pa.furn).concat(Object.keys(pb.furn)).forEach(function (k) { fk[k] = 1; });
     Object.keys(fk).sort().forEach(function (k) { var x = pa.furn[k] || 0, y = pb.furn[k] || 0; if (x !== y) fl.push(li(k, (x ? x : 'none') + ' \u2192 ' + (y ? y : 'none'), (y - x > 0 ? '+' : '') + (y - x))); });
     var sa = Object.keys(A.sh), sb = Object.keys(B.sh);
@@ -2019,7 +2066,7 @@
     var out = document.getElementById('cmpout'); if (!out) return;
     if (CMP.a === CMP.b) { out.innerHTML = '<div class="meta">Pick two different saves to compare.</div>'; return; }
     out.innerHTML = '<div class="meta">Comparing...</div>';
-    try { var h = await cmpHtml(CMP.a, CMP.b, cmpLabel(l, CMP.a), cmpLabel(l, CMP.b)); var o2 = document.getElementById('cmpout'); if (o2) o2.innerHTML = h; }
+    try { var h = await cmpHtml(CMP.a, CMP.b, cmpLabel(l, CMP.a), cmpLabel(l, CMP.b)); var o2 = document.getElementById('cmpout'); if (o2) { o2.innerHTML = h; fillIcons(); } }
     catch (err) { var o3 = document.getElementById('cmpout'); if (o3) o3.innerHTML = '<div class="empty bad">Could not compare: ' + esc(niceErr(err)) + '</div>'; }
   }
   async function renderSnapshots() {

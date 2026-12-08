@@ -65,6 +65,27 @@ function count(t) {
   T.ok(/PBS/.test(tc.ext().map(e => e.attrs.path).join()) && tc.get(moved, 'nested').indexOf('ExtResource') > 0, 'and its attachment'); T.eq([p.removed, p.added], [0, 1], 'a move counts as a move, not as a removal');
   T.eq(names(ta).concat(names(tc)).filter(n => n === 'AKM').length, 1, 'there is still exactly one AKM in total');
   await T.throws(() => api.planInv(SAVE, [{ add: true, file: 'Character.tres', cid: '__inv', cname: 'Inventory', path: P.bag, name: 'Bag', amount: NaN, cond: NaN, col: 0, row: 5, rot: false, slot: '', att: [], from: { file: 'Attic.tres', sid: 'S_bag' } }], rd), /holds other items/, 'an item that holds other items is refused (not silently emptied)');
+  T.section('Equipping: a moved item goes into an equipment slot');
+  F[SAVE + '/Attic.tres'] = fx.attic(); F[SAVE + '/Character.tres'] = fx.character();
+  p = await api.planInv(SAVE, [{ file: 'Attic.tres', rid: 'S_akm', sid: 'S_akm', name: 'AKM', remove: true, movedTo: 'Equipment' }, { add: true, file: 'Character.tres', cid: '__eq', cname: 'Equipment', path: P.akm, name: 'AKM', amount: NaN, cond: NaN, col: 0, row: 0, rot: false, slot: 'Primary', att: [], from: { file: 'Attic.tres', sid: 'S_akm' } }], rd);
+  { const ta = parse(p, 'Attic.tres'), tc = parse(p, 'Character.tres'), eqIds = (String(tc.get(tc.main(), 'equipment')).match(/SubResource\("([^"]+)"\)/g) || []).map(x => /"([^"]+)"/.exec(x)[1]);
+    const eqb = eqIds.map(i => tc.subById(i)).filter(b => tc.get(b, 'slot') === '"Primary"')[0];
+    T.ok(!ta.subById('S_akm'), 'the original is removed from the container'); T.eq(eqIds.length, 2, 'the equipment list has one more entry (the vest was already there)');
+    T.ok(!!eqb, 'the new entry has slot "Primary"'); T.eq([tc.get(eqb, 'condition'), tc.get(eqb, 'amount'), tc.get(eqb, 'mode'), tc.get(eqb, 'chamber'), tc.get(eqb, 'gridPosition')], ['89.4233', '12', '2', 'true', 'Vector2(0, 0)'], 'it keeps condition, ammo, mode and chamber exactly');
+    T.ok(/PBS/.test(tc.ext().filter(e => tc.get(eqb, 'nested').indexOf('"' + e.attrs.id + '"') >= 0).map(e => e.attrs.path).join()), 'and its suppressor'); T.eq(tc.validate().concat(tc.checkOrder()).concat(ta.validate()), [], 'both files stay valid');
+    T.eq([p.removed, p.added], [0, 1], 'it counts as a move'); }
+  await T.throws(() => api.planInv(SAVE, [{ add: true, file: 'Character.tres', cid: '__eq', cname: 'Equipment', path: P.bag, name: 'Bag', amount: NaN, cond: NaN, col: 0, row: 0, rot: false, slot: 'Backpack', att: [], from: { file: 'Attic.tres', sid: 'S_bag' } }], rd), /holds other items/, 'an item that holds other items is refused for a slot as well');
+  T.section('Unequipping: an equipped item moves out of its slot');
+  F[SAVE + '/Attic.tres'] = fx.attic(); F[SAVE + '/Character.tres'] = fx.character();
+  const eqIdsOf = t => (String(t.get(t.main(), 'equipment')).match(/SubResource\("([^"]+)"\)/g) || []).map(x => /"([^"]+)"/.exec(x)[1]), invIdsOf = t => (String(t.get(t.main(), 'inventory')).match(/SubResource\("([^"]+)"\)/g) || []).map(x => /"([^"]+)"/.exec(x)[1]);
+  p = await api.planInv(SAVE, [{ file: 'Character.tres', rid: 'C_vest', sid: 'C_vest', name: 'Vest', remove: true, movedTo: 'Inventory' }, { add: true, file: 'Character.tres', cid: '__inv', cname: 'Inventory', path: P.vest, name: 'Vest', amount: NaN, cond: NaN, col: 2, row: 5, rot: true, slot: '', att: [], from: { file: 'Character.tres', sid: 'C_vest' }, fromName: 'Equipment' }], rd);
+  { const tc = parse(p, 'Character.tres'), moved = invIdsOf(tc).map(i => tc.subById(i)).filter(b => tc.get(b, 'gridPosition') === 'Vector2(128, 320)')[0];
+    T.eq(eqIdsOf(tc), [], 'the vest is gone from the equipment list'); T.ok(!!moved, 'and is in the carried inventory at the dropped cell');
+    T.eq([tc.get(moved, 'condition'), tc.get(moved, 'slot'), tc.get(moved, 'gridRotated')], ['75', '""', 'true'], 'with its condition kept, its slot name cleared and the rotation set');
+    T.eq(tc.validate().concat(tc.checkOrder()), [], 'the file is valid'); T.eq([p.removed, p.added], [0, 1], 'it counts as one move'); }
+  p = await api.planInv(SAVE, [{ file: 'Character.tres', rid: 'C_vest', sid: 'C_vest', name: 'Vest', remove: true, movedTo: 'Equipment' }, { add: true, file: 'Character.tres', cid: '__eq', cname: 'Equipment', path: P.vest, name: 'Vest', amount: NaN, cond: NaN, col: 0, row: 0, rot: false, slot: 'Torso', att: [], from: { file: 'Character.tres', sid: 'C_vest' }, fromName: 'Equipment' }], rd);
+  { const tc = parse(p, 'Character.tres'), ids = eqIdsOf(tc), b = ids.map(i => tc.subById(i));
+    T.eq(ids.length, 1, 'moving between slots leaves exactly one equipped entry'); T.eq([tc.get(b[0], 'slot'), tc.get(b[0], 'condition')], ['"Torso"', '75'], 'now in the new slot with its condition kept'); T.eq(tc.validate().concat(tc.checkOrder()), [], 'the file is valid'); }
   T.section('Weapon attachments and chamber');
   p = await api.planInv(SAVE, [{ weapon: true, file: 'Attic.tres', sid: 'S_akm', name: 'AKM', attOut: [P.pbs], attIn: [P.optic], chamber: false }]); t = parse(p, 'Attic.tres');
   const nest = t.get(t.subById('S_akm'), 'nested'); T.ok(nest.indexOf('ExtResource') > 0 && /Optic/.test(t.ext().map(e => e.attrs.path).join()) && !/PBS/.test(t.ext().map(e => e.attrs.path).join()), 'the suppressor is swapped for the optic and the unused reference is dropped');

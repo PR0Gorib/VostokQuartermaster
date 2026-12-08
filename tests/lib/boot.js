@@ -6,7 +6,8 @@ function findSrc() {
   throw new Error('Cannot find app.js. Run from the repository root, or set VQ_SRC to the folder that holds app.js.');
 }
 const norm = p => String(p).replace(/\\/g, '/').replace(/\/+$/, ''), par = p => p.slice(0, p.lastIndexOf('/'));
-function boot(extra) {
+function boot(opts) {
+  opts = opts || {};
   const { JSDOM } = require('jsdom'), SRC = findSrc();
   const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8').replace(/<script src[^>]*><\/script>/g, '');
   const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'http://localhost/' }), w = dom.window;
@@ -23,14 +24,16 @@ function boot(extra) {
     watch: async () => () => {} },
     path: { dataDir: async () => '/data', appDataDir: async () => '/appdata/vq' } };
   for (const f of ['tres.js', 'pck.js']) w.eval(fs.readFileSync(path.join(SRC, f), 'utf8'));
+  if (opts.game) { w.localStorage.setItem('gameDir', '/game'); F['/game/RTV.pck'] = 'x'; mk('/game'); }
   let src = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
   const marker = '/* ---------- start ---------- */';
   if (src.indexOf(marker) < 0) throw new Error('app.js no longer contains the start marker comment the tests hook into: ' + marker);
-  src = src.replace(marker, 'window.__vq = { planInv: planInv, planTraders: planTraders, brokenIn: brokenIn, repairBroken: repairBroken, scanDir: scanDir, cleanTo: cleanTo, rescueLoad: rescueLoad, rescueSave: rescueSave, snap: snap, restore: restore, list: list, cleanName: cleanName, uniqueName: uniqueName, skipList: skipList, cmpHtml: cmpHtml, rawOf: rawOf, renderRepair: renderRepair,' +
+  src = src.replace(marker, 'window.__vq = { planInv: planInv, planTraders: planTraders, brokenIn: brokenIn, repairBroken: repairBroken, scanDir: scanDir, cleanTo: cleanTo, rescueLoad: rescueLoad, rescueSave: rescueSave, snap: snap, restore: restore, list: list, cleanName: cleanName, uniqueName: uniqueName, skipList: skipList, cmpHtml: cmpHtml, rawOf: rawOf, renderRepair: renderRepair, setGame: setGame, dbLoad: dbLoad, dbRows: dbRows, dbCsv: dbCsv, dbOwned: dbOwned, DB: DB,' +
     ' setKeep: function (n) { KEEP_AUTO = n; }, setDirs: function (o) { if (o.bak !== undefined) bakDir = o.bak; if (o.mods !== undefined) modsDir = o.mods; if (o.box !== undefined) rescueFile = o.box; if (o.save !== undefined) saveDir = o.save; } }; return;');
   w.eval(src);
   const api = w.__vq;
   api.setDirs({ bak: '/appdata/vq/backups', mods: '/game/mods', box: '/appdata/vq/rescue-box.json', save: '/data/Road to Vostok' });
+  if (opts.game) api.setGame('/game');
   mk('/data/Road to Vostok'); mk('/game/mods'); mk('/appdata/vq/backups');
   return { w, api, F, D, RO, mk, Tres: w.Tres, SAVE: '/data/Road to Vostok', BAK: '/appdata/vq/backups', SRC };
 }

@@ -250,6 +250,16 @@ tr.away{display:none}
 .cmph{display:flex;align-items:center;gap:8px;margin-bottom:8px}.cmph .sp{flex:1}
 .cmpsel{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}.cmpsel label{display:flex;align-items:center;gap:6px}.cmpsel select{max-width:320px}
 .cmpout h3{margin:14px 0 6px;font-size:14px}.cmpout details{margin:4px 0}.cmpout summary{cursor:pointer}
+.dbbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}.dbbar input[type=search]{min-width:200px}.dbbar .sp{flex:1}.dbown{display:flex;gap:6px;align-items:center;white-space:nowrap}
+.dbwrap{overflow:auto;max-height:calc(100vh - 230px);border:1px solid var(--line);border-radius:8px}
+.dbt{width:100%;border-collapse:collapse}.dbt th{position:sticky;top:0;z-index:1;background:var(--panel);text-align:left;color:var(--mut);font-weight:600;font-size:12px;padding:8px;border-bottom:1px solid var(--line);cursor:pointer;white-space:nowrap;user-select:none}
+.dbt th.on{color:var(--text)}.dbt th.r,.dbt td.r{text-align:right}.dbt td{padding:5px 8px;border-bottom:1px solid var(--row-line);white-space:nowrap}
+.dbt tr.dbr{cursor:pointer}.dbt tr.dbr:hover td{background:var(--hover)}.dbt tr.dbr.on td{background:var(--hover)}.dbt td .ti{display:inline-flex;vertical-align:middle;margin-right:8px}
+.rar-Rare{color:var(--ok)}.rar-Legendary{color:var(--amber)}
+.dbt tr.dbx td{white-space:normal;padding:0;background:var(--panel)}.dbd{padding:12px 16px}.dbi{display:flex;gap:14px;align-items:center;margin-bottom:10px}.dbn{font-size:18px;font-weight:700}
+.ti.big{width:64px;height:64px}.ti.big img{max-width:58px;max-height:58px}
+.dbg{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 18px}.dkv{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--row-line);padding:3px 0}.dkv span{color:var(--mut)}
+.dbc{margin-top:10px}
 .cbt{margin:14px 0 4px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
 .crow{display:flex;gap:10px;align-items:flex-start;margin:4px 0}.clab{flex:none;min-width:64px;padding-top:12px;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--mut)}
 .clab.add{color:#5fa86f}.clab.rem{color:var(--danger-text)}.clab.mv{color:var(--ok);text-transform:none;letter-spacing:0;font-size:12px;max-width:190px}

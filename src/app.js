@@ -394,7 +394,7 @@
   var STEAM_DEFAULT = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Road to Vostok', GD_AUTO = false, gameDir = '', IC = { pack: null, idx: null, url: {}, busy: null, fail: '', close: null };
   // one folder for everything: the mods folder is the "mods" folder inside the game folder
   var APP_VER = '1.3.0';   // fallback only; the real version is read from the app at startup (keep it equal to package.json)
-  function setGame(dir) { gameDir = dir || ''; modsDir = gameDir ? j(gameDir, 'mods') : ''; }
+  function setGame(dir) { gameDir = dir || ''; modsDir = gameDir ? j(gameDir, 'mods') : ''; if (typeof DB !== 'undefined' && DB) DB.items = null; }
   function pckReader(file, size) {
     var fh = null, q = Promise.resolve();
     var rd = async function (pos, len) {
@@ -2218,7 +2218,107 @@
   }
   var pTimer = 0;
   function schedPending() { clearTimeout(pTimer); pTimer = setTimeout(updPending, 60); }
-  function render() { showPage(page); return Promise.resolve(page === 'settings' ? renderSettings() : page === 'repair' ? renderRepair() : page === 'inventory' ? renderInventory() : page === 'shelter' ? renderShelter() : page === 'traders' ? renderTraders() : page === 'edit' ? renderEdit() : renderSnapshots()).catch(function (e) { $('#view').innerHTML = '<div class="empty bad">' + esc(e) + '</div>'; }).then(schedPending); }
+  /* ---------- database: every base-game item with its value, weight and size, read from the game files ---------- */
+  var DB = { items: null, owned: null, loading: false, q: '', cat: '', rar: '', trader: '', slot: '', own: false, sort: 'name', dir: 1, open: '' };
+  var DB_TRADERS = { generalist: 'Generalist', doctor: 'Doctor', gunsmith: 'Gunsmith', driver: 'Driver', hunter: 'Hunter', grandma: 'Grandma' };
+  function dbNum(x) { return Math.round(x * 100) / 100; }
+  async function dbLoad(note) {
+    if (DB.items) return DB.items;
+    await iconPack();
+    var names = IC.pack.names.filter(function (n) { return /^Items\/[^\/]+\/[^\/]+\/[^\/]+\.tres\.remap$/.test(n) && n.indexOf('/Files/') === -1; }), out = [], i = 0;
+    for (var n of names) {
+      var p = 'res://' + n.replace(/\.remap$/, ''), d = null; try { d = await Pck.itemDef(IC.pack, p); } catch (e) { d = null; }
+      i++; if (note && i % 25 === 0) note('Reading the game files: ' + i + ' of ' + names.length + ' items...');
+      if (!d || !d.ok) continue;
+      var cm = /^res:\/\/Items\/([^\/]+)\//.exec(p), cells = d.size[0] * d.size[1];
+      out.push({ path: p, name: Tres.itemName(p), cat: cm ? cm[1] : '', type: d.weaponType || d.subtype || (d.type && ['item', 'items', 'weapon', 'resource'].indexOf(d.type.toLowerCase()) === -1 && d.type.toLowerCase() !== (cm ? cm[1] : '').toLowerCase() ? d.type : ''), rar: d.rarity || '', val: d.value || 0, kg: d.weight || 0, w: d.size[0], h: d.size[1], cells: cells,
+        vc: d.value > 0 ? d.value / cells : 0, vk: d.value > 0 && d.weight > 0 ? d.value / d.weight : 0, stack: d.maxAmount > 0 ? d.maxAmount : 0, sells: d.sells || [], slots: d.slots || [], def: d, owned: 0 });
+    }
+    DB.items = out; return out;
+  }
+  // how many of each item the current save holds (carried, equipped, shelter containers, loose items)
+  async function dbOwned() {
+    var S = await cmpRead(saveDir), P = cmpPlaces(S).items, tot = {};
+    Object.keys(P).forEach(function (pl) { Object.keys(P[pl]).forEach(function (k) { tot[k] = (tot[k] || 0) + P[pl][k].n; }); });
+    return tot;
+  }
+  function dbRows() {
+    var q = DB.q.trim().toLowerCase(), key = DB.sort, dir = DB.dir;
+    var rows = DB.items.filter(function (x) {
+      return (!q || (x.name + ' ' + x.cat + ' ' + x.type).toLowerCase().indexOf(q) !== -1) && (!DB.cat || x.cat === DB.cat) && (!DB.rar || x.rar === DB.rar) && (!DB.trader || x.sells.indexOf(DB.trader) !== -1) && (!DB.slot || x.slots.indexOf(DB.slot) !== -1) && (!DB.own || x.owned > 0);
+    });
+    var txt = key === 'name' || key === 'cat' || key === 'type' || key === 'rar';
+    rows.sort(function (a, b) {
+      var x = a[key], y = b[key];
+      if (txt) return String(x).localeCompare(String(y)) * dir || a.name.localeCompare(b.name);
+      if (!x && !y) return a.name.localeCompare(b.name); if (!x) return 1; if (!y) return -1;   // items with no value for a number always sort last
+      return (x - y) * dir || a.name.localeCompare(b.name);
+    });
+    return rows;
+  }
+  function dbDetail(x) {
+    var d = x.def, kv = function (a, b) { return b === '' || b === null || b === undefined ? '' : '<div class="dkv"><span>' + esc(a) + '</span><b>' + b + '</b></div>'; };
+    var wep = d.type === 'Weapon', comp = (d.compatible || []).filter(function (p) { return /^res:\/\/Items\//i.test(p); });
+    return '<div class="dbd"><div class="dbi"><span class="ti big"><img data-ic="' + esc(x.path) + '" alt="" hidden>' + glyph(x.cat) + '</span><div><div class="dbn">' + esc(x.name) + '</div><div class="meta">' + esc(x.path) + '</div></div></div><div class="dbg">' +
+      kv('Category', esc(x.cat)) + kv('Type', esc(x.type)) + kv('Rarity', esc(x.rar)) + kv('Value', x.val ? '\u20ac' + x.val : '') + kv('Weight', x.kg ? dbNum(x.kg) + ' kg' : '') + kv('Size', x.w + ' x ' + x.h + ' cells') +
+      kv('Value per cell', x.vc ? '\u20ac' + dbNum(x.vc) : '') + kv('Value per kg', x.vk ? '\u20ac' + dbNum(x.vk) : '') + kv('Stacks up to', x.stack ? String(x.stack) : '') + kv('Starts with', d.defaultAmount > 1 ? String(d.defaultAmount) : '') +
+      kv('Shows condition', d.showCondition ? 'yes' : '') + kv('Equips into', x.slots.map(function (s) { return esc(s.replace('_', ' ')); }).join(', ')) + kv('Sold by', x.sells.map(function (s) { return esc(DB_TRADERS[s] || s); }).join(', ')) +
+      (wep ? kv('Ammo', d.ammo ? esc(Tres.itemName(d.ammo)) : '') + kv('Magazine size', d.magazineSize ? String(d.magazineSize) : '') : '') + kv('In my save', x.owned ? String(x.owned) : '') + '</div>' +
+      (comp.length ? '<div class="dbc"><div class="cbt">Compatible parts</div>' + itemChips(comp) + '</div>' : '') + '</div>';
+  }
+  function dbTable() {
+    var rows = dbRows(), cols = [['name', 'Item'], ['cat', 'Category'], ['type', 'Type'], ['rar', 'Rarity'], ['val', 'Value'], ['kg', 'Weight'], ['cells', 'Size'], ['vc', '\u20ac / cell'], ['vk', '\u20ac / kg'], ['owned', 'In my save']];
+    var num = { val: 1, kg: 1, cells: 1, vc: 1, vk: 1, owned: 1 };
+    var head = '<tr>' + cols.map(function (c) { return '<th data-sort="' + c[0] + '" class="' + (num[c[0]] ? 'r ' : '') + (DB.sort === c[0] ? 'on' : '') + '">' + esc(c[1]) + (DB.sort === c[0] ? (DB.dir > 0 ? ' \u25b2' : ' \u25bc') : '') + '</th>'; }).join('') + '</tr>';
+    var body = rows.map(function (x) {
+      var op = DB.open === x.path;
+      return '<tr class="dbr' + (op ? ' on' : '') + '" data-p="' + esc(x.path) + '"><td><span class="ti"><img data-ic="' + esc(x.path) + '" alt="" hidden>' + glyph(x.cat) + '</span>' + esc(x.name) + '</td><td class="meta">' + esc(x.cat) + '</td><td class="meta">' + esc(x.type) + '</td><td class="rar-' + esc(x.rar) + '">' + esc(x.rar) + '</td>' +
+        '<td class="r">' + (x.val ? '\u20ac' + x.val : '-') + '</td><td class="r">' + (x.kg ? dbNum(x.kg) + ' kg' : '-') + '</td><td class="r">' + x.w + ' x ' + x.h + '</td><td class="r">' + (x.vc ? '\u20ac' + dbNum(x.vc) : '-') + '</td><td class="r">' + (x.vk ? '\u20ac' + dbNum(x.vk) : '-') + '</td><td class="r">' + (x.owned || '') + '</td></tr>' +
+        (op ? '<tr class="dbx"><td colspan="' + cols.length + '">' + dbDetail(x) + '</td></tr>' : '');
+    }).join('');
+    return { html: '<div class="dbwrap"><table class="dbt"><thead>' + head + '</thead><tbody>' + (body || '<tr><td colspan="' + cols.length + '" class="meta">No items match.</td></tr>') + '</tbody></table></div>', n: rows.length };
+  }
+  function dbShow() {
+    var box = $('#dbtab'); if (!box || !DB.items) return;
+    var t = dbTable(); box.innerHTML = t.html; $('#dbcount').textContent = t.n + ' of ' + DB.items.length + ' items'; fillIcons();
+  }
+  async function renderDatabase() {
+    var v = pageEl('database');
+    var head = '<h1>Database</h1><p class="sub">Every item in the base game, read from your game files: value, weight, size and more. Click a column to sort, click an item for its details. Weight is in kilograms and value is the base value in euros. Items from mods are not listed.</p>';
+    if (!gameDir) { v.innerHTML = head + '<div class="empty">Set the game folder in Settings to read the item data.</div>'; return; }
+    v.innerHTML = head + '<div class="empty" id="dbnote">Reading the game files...</div>';
+    try { await dbLoad(function (m) { var n = $('#dbnote'); if (n) n.textContent = m; }); }
+    catch (err) { v.innerHTML = head + '<div class="empty bad">Could not read the game files: ' + esc(niceErr(err)) + '</div>'; return; }
+    try { var tot = await dbOwned(); DB.items.forEach(function (x) { x.owned = tot[x.path] || 0; }); } catch (e) { DB.items.forEach(function (x) { x.owned = 0; }); }
+    var cats = {}, rars = {}, slots = {}, trs = {}; DB.items.forEach(function (x) { cats[x.cat] = 1; if (x.rar) rars[x.rar] = 1; x.slots.forEach(function (s) { slots[s] = 1; }); x.sells.forEach(function (s) { trs[s] = 1; }); });
+    var sel = function (id, label, vals, cur, nice) { return '<select id="' + id + '"><option value="">' + label + '</option>' + vals.map(function (a) { return '<option value="' + esc(a) + '"' + (a === cur ? ' selected' : '') + '>' + esc(nice ? nice(a) : a) + '</option>'; }).join('') + '</select>'; };
+    v.innerHTML = head + '<div class="dbbar"><input id="dbq" type="search" placeholder="Search items" value="' + esc(DB.q) + '" autocomplete="off">' + sel('dbcat', 'All categories', Object.keys(cats).sort(), DB.cat) + sel('dbrar', 'Any rarity', ['Common', 'Rare', 'Legendary'].filter(function (r) { return rars[r]; }), DB.rar) +
+      sel('dbtr', 'Any trader', Object.keys(DB_TRADERS).filter(function (k) { return trs[k]; }), DB.trader, function (k) { return DB_TRADERS[k]; }) + sel('dbslot', 'Any equipment slot', Object.keys(slots).sort(), DB.slot, function (s) { return s.replace('_', ' '); }) +
+      '<label class="dbown"><input id="dbown" type="checkbox"' + (DB.own ? ' checked' : '') + '> Only what I own</label><span class="sp"></span><span class="meta" id="dbcount"></span><button data-act="db-reset">Reset</button><button data-act="db-csv" title="Copy the rows shown, as CSV, to the clipboard">Copy as CSV</button></div><div id="dbtab"></div>' +
+      '<p class="meta">In my save counts what is in the current save folder (carried, equipped and shelter items). Stacks count their quantity; a weapon counts once.</p>';
+    dbShow();
+  }
+  function dbCsv() {
+    var rows = dbRows(), q = function (s) { s = String(s === undefined || s === null ? '' : s); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    var lines = [['Name', 'Category', 'Type', 'Rarity', 'Value (EUR)', 'Weight (kg)', 'Width', 'Height', 'Value per cell', 'Value per kg', 'Stacks up to', 'Sold by', 'In my save'].join(',')];
+    rows.forEach(function (x) { lines.push([x.name, x.cat, x.type, x.rar, x.val, x.kg, x.w, x.h, x.vc ? dbNum(x.vc) : '', x.vk ? dbNum(x.vk) : '', x.stack || '', x.sells.map(function (s) { return DB_TRADERS[s] || s; }).join('; '), x.owned || ''].map(q).join(',')); });
+    return lines.join('\r\n');
+  }
+  document.addEventListener('input', function (ev) { if (ev.target.id === 'dbq') { DB.q = ev.target.value; dbShow(); } });
+  document.addEventListener('change', function (ev) {
+    var t = ev.target, m = { dbcat: 'cat', dbrar: 'rar', dbtr: 'trader', dbslot: 'slot' };
+    if (m[t.id]) { DB[m[t.id]] = t.value; dbShow(); } else if (t.id === 'dbown') { DB.own = t.checked; dbShow(); }
+  });
+  document.addEventListener('click', async function (ev) {
+    var th = ev.target.closest('#pg-database th[data-sort]');
+    if (th) { var k = th.dataset.sort; if (DB.sort === k) DB.dir = -DB.dir; else { DB.sort = k; DB.dir = (k === 'name' || k === 'cat' || k === 'type' || k === 'rar') ? 1 : -1; } dbShow(); return; }
+    var tr = ev.target.closest('#pg-database tr.dbr');
+    if (tr) { DB.open = DB.open === tr.dataset.p ? '' : tr.dataset.p; dbShow(); return; }
+    var b = ev.target.closest('#pg-database [data-act]'); if (!b) return;
+    if (b.dataset.act === 'db-reset') { DB.q = ''; DB.cat = DB.rar = DB.trader = DB.slot = ''; DB.own = false; DB.open = ''; renderDatabase(); }
+    else if (b.dataset.act === 'db-csv') { try { await navigator.clipboard.writeText(dbCsv()); toast('Copied ' + dbRows().length + ' rows as CSV'); } catch (e) { toast('Could not copy to the clipboard: ' + niceErr(e)); } }
+  });
+  function render() { showPage(page); return Promise.resolve(page === 'database' ? renderDatabase() : page === 'settings' ? renderSettings() : page === 'repair' ? renderRepair() : page === 'inventory' ? renderInventory() : page === 'shelter' ? renderShelter() : page === 'traders' ? renderTraders() : page === 'edit' ? renderEdit() : renderSnapshots()).catch(function (e) { $('#view').innerHTML = '<div class="empty bad">' + esc(e) + '</div>'; }).then(schedPending); }
 
   /* ---------- update check (GitHub releases; only a link is shown, nothing is downloaded or installed) ---------- */
   var REPO_URL = 'https://github.com/PR0Gorib/VostokQuartermaster', UP = { tag: '', url: '' };

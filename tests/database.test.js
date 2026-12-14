@@ -10,7 +10,8 @@ const ITEMS = [
   [P.vest, 1500, 5, 3, 3, 'Rare', 'Rig', ['gunsmith'], ['Rig'], {}],
   ['res://Items/Misc/Gold_Watch/Gold_Watch.tres', 3000, 0.1, 1, 1, 'Legendary', '', [], [], {}],
   ['res://Items/Misc/Lumber/Lumber.tres', 0, 12, 2, 5, 'Common', '', [], [], {}],
-  ['res://Items/Misc/Odd, "Name"/Odd, "Name".tres', 10, 1, 1, 1, 'Common', '', [], [], {}]
+  ['res://Items/Misc/Odd, "Name"/Odd, "Name".tres', 10, 1, 1, 1, 'Common', '', [], [], {}],
+  ['res://Items/Clothing/Beanie_Flame/Beanie_Flame.tres', 100, 0.2, 1, 1, '', '', ['generalist', 'grandma'], ['Head'], {}]   // no rarity, and a trader that is not listed
 ];
 const by = {}; ITEMS.forEach(i => { by[i[0]] = i; });
 w.Pck.open = async () => ({ names: ITEMS.map(i => i[0].replace('res://', '') + '.remap'), has: () => true, read: async () => new Uint8Array(0) });
@@ -18,7 +19,7 @@ w.Pck.itemDef = async (pk, p) => { const i = by[p]; if (!i) return null; const x
 (async () => {
   F[SAVE + '/Attic.tres'] = fx.attic(); F[SAVE + '/Character.tres'] = fx.character(); B.mk(SAVE);
   T.section('Reading the items');
-  const items = await api.dbLoad(); T.eq(items.length, 9, 'every item definition in the pack is listed');
+  const items = await api.dbLoad(); T.eq(items.length, 10, 'every item definition in the pack is listed');
   const akm = items.filter(i => i.name === 'AKM')[0];
   T.eq([akm.cat, akm.type, akm.rar, akm.val, akm.kg, akm.w, akm.h, akm.cells], ['Weapons', 'Rifle', 'Rare', 3500, 3.6, 6, 2, 12], 'value, weight (kg), size, category and type are read');
   T.eq([Math.round(akm.vc * 100) / 100, Math.round(akm.vk * 100) / 100], [291.67, 972.22], 'value per cell and per kg are worked out');
@@ -26,12 +27,15 @@ w.Pck.itemDef = async (pk, p) => { const i = by[p]; if (!i) return null; const x
   T.eq(items.filter(i => i.name === 'Bandage')[0].type, '', 'the type column is empty rather than repeating the category');
   const tot = await api.dbOwned(); items.forEach(i => { i.owned = tot[i.path] || 0; });
   T.eq([items.filter(i => i.name === 'Bandage')[0].owned, items.filter(i => i.name === 'AKM')[0].owned, items.filter(i => i.name === 'Matches')[0].owned], [3, 1, 20], 'In my save counts stacks by quantity and a weapon once (items inside a bag are not counted)');
+  T.eq(items.filter(i => i.name === 'Beanie Flame')[0].sells, ['generalist'], 'the Grandma trader is not listed as a seller');
   T.section('Sorting');
   const D = api.DB, names = () => api.dbRows().map(r => r.name);
   D.sort = 'name'; D.dir = 1; T.eq(names()[0], 'AKM', 'name sorts A to Z'); D.dir = -1; T.eq(names()[0], 'Vest', 'and Z to A');
   D.sort = 'val'; D.dir = -1; T.eq(names().slice(0, 2), ['AKM', 'Gold Watch'], 'value sorts high to low'); T.eq(names()[names().length - 1], 'Lumber', 'items with no value sort last');
   D.dir = 1; T.eq(names()[names().length - 1], 'Lumber', 'and still last when sorting low to high'); T.eq(names()[0], 'Odd, "Name"', 'with the lowest real value first');
   D.sort = 'kg'; D.dir = -1; T.eq(names()[0], 'Lumber', 'weight sorts heavy to light');
+  D.sort = 'rar'; D.dir = -1; T.eq(names().slice(0, 1), ['Gold Watch'], 'rarity sorts Legendary first when high to low'); T.eq(names().slice(1, 3).sort(), ['AKM', 'Vest'], 'the Rare items come next'); T.eq(names()[names().length - 1], 'Beanie Flame', 'items with no rarity come last');
+  D.dir = 1; T.eq(names()[0] === 'Beanie Flame', false, 'sorted low to high, items with no rarity are still last'); T.eq(names()[names().length - 1], 'Beanie Flame', 'last again'); T.eq(names().slice(-2, -1), ['Gold Watch'], 'with Legendary at the end of the real ones');
   D.sort = 'vk'; D.dir = -1; T.eq(names()[0], 'Gold Watch', 'value per kg ranks the best loot for its weight first');
   T.section('Filters');
   D.sort = 'name'; D.dir = 1;
@@ -40,6 +44,7 @@ w.Pck.itemDef = async (pk, p) => { const i = by[p]; if (!i) return null; const x
   D.rar = 'Legendary'; T.eq(names(), ['Gold Watch'], 'rarity'); D.rar = '';
   D.trader = 'doctor'; T.eq(names().sort(), ['Bandage', 'Painkillers'], 'sold by a trader'); D.trader = '';
   D.slot = 'Primary'; T.eq(names(), ['AKM'], 'equipment slot'); D.slot = '';
+  D.trader = 'grandma'; T.eq(names(), [], 'there is no Grandma filter result'); D.trader = '';
   D.own = true; T.eq(names().sort(), ['AKM', 'Bandage', 'Canned Soup', 'Matches', 'Painkillers', 'Vest'], 'only what I own (shelter, carried and equipped items)'); D.own = false;
   D.cat = 'Medical'; D.rar = 'Rare'; T.eq(names(), [], 'filters combine (nothing is both Medical and Rare)'); D.cat = D.rar = '';
   T.section('Copy as CSV');

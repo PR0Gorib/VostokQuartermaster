@@ -393,7 +393,7 @@
   /* ---------- item icons (read from the installed game on demand; nothing is copied or stored) ---------- */
   var STEAM_DEFAULT = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Road to Vostok', GD_AUTO = false, gameDir = '', IC = { pack: null, idx: null, url: {}, busy: null, fail: '', close: null };
   // one folder for everything: the mods folder is the "mods" folder inside the game folder
-  var APP_VER = '1.3.0';   // fallback only; the real version is read from the app at startup (keep it equal to package.json)
+  var APP_VER = '1.4.0';   // fallback only; the real version is read from the app at startup (keep it equal to package.json)
   function setGame(dir) { gameDir = dir || ''; modsDir = gameDir ? j(gameDir, 'mods') : ''; if (typeof DB !== 'undefined' && DB) DB.items = null; }
   function pckReader(file, size) {
     var fh = null, q = Promise.resolve();
@@ -2220,7 +2220,7 @@
   function schedPending() { clearTimeout(pTimer); pTimer = setTimeout(updPending, 60); }
   /* ---------- database: every base-game item with its value, weight and size, read from the game files ---------- */
   var DB = { items: null, owned: null, loading: false, q: '', cat: '', rar: '', trader: '', slot: '', own: false, sort: 'name', dir: 1, open: '' };
-  var DB_TRADERS = { generalist: 'Generalist', doctor: 'Doctor', gunsmith: 'Gunsmith', driver: 'Driver', hunter: 'Hunter', grandma: 'Grandma' };
+  var DB_TRADERS = { generalist: 'Generalist', doctor: 'Doctor', gunsmith: 'Gunsmith', driver: 'Driver', hunter: 'Hunter' };
   function dbNum(x) { return Math.round(x * 100) / 100; }
   async function dbLoad(note) {
     if (DB.items) return DB.items;
@@ -2231,8 +2231,8 @@
       i++; if (note && i % 25 === 0) note('Reading the game files: ' + i + ' of ' + names.length + ' items...');
       if (!d || !d.ok) continue;
       var cm = /^res:\/\/Items\/([^\/]+)\//.exec(p), cells = d.size[0] * d.size[1];
-      out.push({ path: p, name: Tres.itemName(p), cat: cm ? cm[1] : '', type: d.weaponType || d.subtype || (d.type && ['item', 'items', 'weapon', 'resource'].indexOf(d.type.toLowerCase()) === -1 && d.type.toLowerCase() !== (cm ? cm[1] : '').toLowerCase() ? d.type : ''), rar: d.rarity || '', val: d.value || 0, kg: d.weight || 0, w: d.size[0], h: d.size[1], cells: cells,
-        vc: d.value > 0 ? d.value / cells : 0, vk: d.value > 0 && d.weight > 0 ? d.value / d.weight : 0, stack: d.maxAmount > 0 ? d.maxAmount : 0, sells: d.sells || [], slots: d.slots || [], def: d, owned: 0 });
+      out.push({ path: p, name: Tres.itemName(p), cat: cm ? cm[1] : '', type: d.weaponType || d.subtype || (d.type && ['item', 'items', 'weapon', 'resource'].indexOf(d.type.toLowerCase()) === -1 && d.type.toLowerCase() !== (cm ? cm[1] : '').toLowerCase() ? d.type : ''), rar: d.rarity || '', rk: { Common: 1, Rare: 2, Legendary: 3 }[d.rarity] || 0, val: d.value || 0, kg: d.weight || 0, w: d.size[0], h: d.size[1], cells: cells,
+        vc: d.value > 0 ? d.value / cells : 0, vk: d.value > 0 && d.weight > 0 ? d.value / d.weight : 0, stack: d.maxAmount > 0 ? d.maxAmount : 0, sells: (d.sells || []).filter(function (t) { return DB_TRADERS[t]; }), slots: d.slots || [], def: d, owned: 0 });
     }
     DB.items = out; return out;
   }
@@ -2243,11 +2243,11 @@
     return tot;
   }
   function dbRows() {
-    var q = DB.q.trim().toLowerCase(), key = DB.sort, dir = DB.dir;
+    var q = DB.q.trim().toLowerCase(), key = DB.sort === 'rar' ? 'rk' : DB.sort, dir = DB.dir;   // rarity sorts by rank (Common, Rare, Legendary), not by the letters
     var rows = DB.items.filter(function (x) {
       return (!q || (x.name + ' ' + x.cat + ' ' + x.type).toLowerCase().indexOf(q) !== -1) && (!DB.cat || x.cat === DB.cat) && (!DB.rar || x.rar === DB.rar) && (!DB.trader || x.sells.indexOf(DB.trader) !== -1) && (!DB.slot || x.slots.indexOf(DB.slot) !== -1) && (!DB.own || x.owned > 0);
     });
-    var txt = key === 'name' || key === 'cat' || key === 'type' || key === 'rar';
+    var txt = key === 'name' || key === 'cat' || key === 'type';
     rows.sort(function (a, b) {
       var x = a[key], y = b[key];
       if (txt) return String(x).localeCompare(String(y)) * dir || a.name.localeCompare(b.name);
@@ -2264,7 +2264,7 @@
       kv('Value per cell', x.vc ? '\u20ac' + dbNum(x.vc) : '') + kv('Value per kg', x.vk ? '\u20ac' + dbNum(x.vk) : '') + kv('Stacks up to', x.stack ? String(x.stack) : '') + kv('Starts with', d.defaultAmount > 1 ? String(d.defaultAmount) : '') +
       kv('Shows condition', d.showCondition ? 'yes' : '') + kv('Equips into', x.slots.map(function (s) { return esc(s.replace('_', ' ')); }).join(', ')) + kv('Sold by', x.sells.map(function (s) { return esc(DB_TRADERS[s] || s); }).join(', ')) +
       (wep ? kv('Ammo', d.ammo ? esc(Tres.itemName(d.ammo)) : '') + kv('Magazine size', d.magazineSize ? String(d.magazineSize) : '') : '') + kv('In my save', x.owned ? String(x.owned) : '') + '</div>' +
-      (comp.length ? '<div class="dbc"><div class="cbt">Compatible parts</div>' + itemChips(comp) + '</div>' : '') + '</div>';
+      (comp.length ? '<div class="dbc"><div class="cbt">Compatible parts</div><div class="qrow">' + itemChips(comp) + '</div></div>' : '') + '</div>';
   }
   function dbTable() {
     var rows = dbRows(), cols = [['name', 'Item'], ['cat', 'Category'], ['type', 'Type'], ['rar', 'Rarity'], ['val', 'Value'], ['kg', 'Weight'], ['cells', 'Size'], ['vc', '\u20ac / cell'], ['vk', '\u20ac / kg'], ['owned', 'In my save']];
@@ -2272,7 +2272,7 @@
     var head = '<tr>' + cols.map(function (c) { return '<th data-sort="' + c[0] + '" class="' + (num[c[0]] ? 'r ' : '') + (DB.sort === c[0] ? 'on' : '') + '">' + esc(c[1]) + (DB.sort === c[0] ? (DB.dir > 0 ? ' \u25b2' : ' \u25bc') : '') + '</th>'; }).join('') + '</tr>';
     var body = rows.map(function (x) {
       var op = DB.open === x.path;
-      return '<tr class="dbr' + (op ? ' on' : '') + '" data-p="' + esc(x.path) + '"><td><span class="ti"><img data-ic="' + esc(x.path) + '" alt="" hidden>' + glyph(x.cat) + '</span>' + esc(x.name) + '</td><td class="meta">' + esc(x.cat) + '</td><td class="meta">' + esc(x.type) + '</td><td class="rar-' + esc(x.rar) + '">' + esc(x.rar) + '</td>' +
+      return '<tr class="dbr' + (op ? ' on' : '') + '" data-p="' + esc(x.path) + '"><td><span class="ti"><img data-ic="' + esc(x.path) + '" alt="" hidden>' + glyph(x.cat) + '</span>' + esc(x.name) + '</td><td class="meta">' + esc(x.cat) + '</td><td class="meta">' + esc(x.type) + '</td><td class="rar-' + esc(x.rar) + '">' + (esc(x.rar) || '-') + '</td>' +
         '<td class="r">' + (x.val ? '\u20ac' + x.val : '-') + '</td><td class="r">' + (x.kg ? dbNum(x.kg) + ' kg' : '-') + '</td><td class="r">' + x.w + ' x ' + x.h + '</td><td class="r">' + (x.vc ? '\u20ac' + dbNum(x.vc) : '-') + '</td><td class="r">' + (x.vk ? '\u20ac' + dbNum(x.vk) : '-') + '</td><td class="r">' + (x.owned || '') + '</td></tr>' +
         (op ? '<tr class="dbx"><td colspan="' + cols.length + '">' + dbDetail(x) + '</td></tr>' : '');
     }).join('');
@@ -2311,7 +2311,7 @@
   });
   document.addEventListener('click', async function (ev) {
     var th = ev.target.closest('#pg-database th[data-sort]');
-    if (th) { var k = th.dataset.sort; if (DB.sort === k) DB.dir = -DB.dir; else { DB.sort = k; DB.dir = (k === 'name' || k === 'cat' || k === 'type' || k === 'rar') ? 1 : -1; } dbShow(); return; }
+    if (th) { var k = th.dataset.sort; if (DB.sort === k) DB.dir = -DB.dir; else { DB.sort = k; DB.dir = (k === 'name' || k === 'cat' || k === 'type') ? 1 : -1; } dbShow(); return; }
     var tr = ev.target.closest('#pg-database tr.dbr');
     if (tr) { DB.open = DB.open === tr.dataset.p ? '' : tr.dataset.p; dbShow(); return; }
     var b = ev.target.closest('#pg-database [data-act]'); if (!b) return;

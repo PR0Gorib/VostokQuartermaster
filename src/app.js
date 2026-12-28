@@ -146,8 +146,43 @@
   var modsDir = '', RS = { src: 'live' };
   var normName = function (s) { return s.toLowerCase().replace(/\.(vmz|zip|pck|vmod|7z)$/, '').replace(/[^a-z0-9]/g, ''); };
   var isTres = function (e) { return !e.isDirectory && /\.tres$/i.test(e.name); };
+  // the top folders inside a .vmz/.zip mod, read from the archive's file list (nothing is unpacked)
+  async function zipRoots(file) {
+    var size = (await fs.stat(file)).size, rd = pckReader(file, size);
+    try {
+      var tail = await rd.read(Math.max(0, size - 65557), Math.min(size, 65557)), v = new DataView(tail.buffer, tail.byteOffset, tail.byteLength), at = -1;
+      for (var i = tail.length - 22; i >= 0; i--) if (v.getUint32(i, true) === 0x06054b50) { at = i; break; }
+      if (at < 0) throw new Error('not a zip file');
+      var count = v.getUint16(at + 10, true), len = v.getUint32(at + 12, true), off = v.getUint32(at + 16, true);
+      if (count === 0xffff || off === 0xffffffff || off + len > size) throw new Error('unsupported zip file');
+      var cd = await rd.read(off, len), c = new DataView(cd.buffer, cd.byteOffset, cd.byteLength), dec = new TextDecoder(), out = [];
+      for (var p = 0, n = 0; n < count; n++) {
+        if (c.getUint32(p, true) !== 0x02014b50) throw new Error('damaged zip file');
+        var nl = c.getUint16(p + 28, true), parts = dec.decode(cd.subarray(p + 46, p + 46 + nl)).replace(/\\/g, '/').split('/');
+        if (parts.length > 1) out.push(parts[0].toLowerCase() === 'mods' && parts.length > 2 ? parts[1] : parts[0]);
+        p += 46 + nl + c.getUint16(p + 30, true) + c.getUint16(p + 32, true);
+      }
+      return out;
+    } finally { try { await rd.close(); } catch (e) { /* nothing to close */ } }
+  }
+  // which folders the installed mods provide, and which mod files could not be looked into
+  async function modContents(entries) {
+    var by = {}, unread = [];
+    for (var e of entries) {
+      var roots = [];
+      try {
+        if (e.isDirectory) roots = (await fs.readDir(j(modsDir, e.name))).filter(function (x) { return x.isDirectory; }).map(function (x) { return x.name; });
+        else if (/\.(vmz|zip|vmod)$/i.test(e.name)) roots = await zipRoots(j(modsDir, e.name));
+        else if (/\.(pck|7z|rar)$/i.test(e.name)) unread.push(e.name);
+      } catch (err) { unread.push(e.name); }
+      roots.forEach(function (r) { by[r.toLowerCase()] = e.name; });
+    }
+    return { by: by, unread: unread };
+  }
   async function scanDir(dir) {
-    var have = (await fs.readDir(modsDir)).map(function (e) { return normName(e.name); }), mods = {}, broken = [];
+    try { await iconPack(); } catch (_) { /* without the game files only res://mods/ is recognised */ }
+    var entries = await fs.readDir(modsDir), inside = await modContents(entries);
+    var have = entries.map(function (e) { return normName(e.name); }), mods = {}, broken = [];
     for (var e of await fs.readDir(dir)) {
       if (!isTres(e)) continue;
       var txt = await fs.readTextFile(j(dir, e.name)), t = Tres.parse(txt);
@@ -155,6 +190,7 @@
       t.dependencies().forEach(function (d) {
         if (!d.mod) return;
         var m = mods[d.mod] || (mods[d.mod] = { name: d.mod, items: 0, stored: 0, rescuable: 0, other: 0, files: {}, list: [] });
+        if (/^res:\/\/mods\//i.test(d.path)) m.underMods = true;
         if (d.type === 'Resource') {
           m.items += t.usesOf(d.id);
           try { var det = modSlots(t, e.name, d.id); m.list = m.list.concat(det); m.stored += det.reduce(function (n, x) { return n + x.inside.length; }, 0); m.rescuable += det.reduce(function (n, x) { return n + x.rescue.length; }, 0); }
@@ -164,9 +200,11 @@
       });
     }
     var res = Object.keys(mods).sort().map(function (k) {
-      var m = mods[k], n = normName(k); m.found = have.some(function (h) { return h === n || (n.length > 3 && h.indexOf(n) !== -1); }); return m;
+      var m = mods[k], n = normName(k); m.file = inside.by[k.toLowerCase()] || '';
+      m.found = !!m.file || have.some(function (h) { return h === n || (n.length > 3 && h.indexOf(n) !== -1); });
+      m.unsure = !m.found && !m.underMods && inside.unread.length > 0; return m;
     });
-    res.broken = broken; return res;
+    res.broken = broken; res.unread = inside.unread; return res;
   }
   // where every slot of a save file sits: carried, equipped, on the floor, in a container, or inside another item
   function slotWhere(t, file) {
@@ -206,6 +244,12 @@
       };
       walk(b.attrs.id, 0);
       out.push({ file: file, name: Tres.itemName(ext[extId] || '').replace(/ F$/, ''), loc: where[b.attrs.id] || 'somewhere in ' + file, inside: inside, rescue: rescue });
+    });
+    t.blocks.forEach(function (b) {
+      if (b.kind !== 'sub_resource') return;
+      var im = /ExtResource\(\"([^\"]+)\"\)/.exec(t.get(b, 'itemData') || ''); if (!im || im[1] === extId) return;
+      if (ids(String(t.get(b, 'nested') || '').replace(/^Array\[[^\]]*\]\(/, ''), 'ExtResource').indexOf(extId) === -1) return;
+      out.push({ file: file, name: Tres.itemName(ext[extId] || '') + ' (taken off ' + Tres.itemName(ext[im[1]] || 'an item') + ', which is kept)', loc: where[b.attrs.id] || 'somewhere in ' + file, inside: [], rescue: [] });
     });
     return out;
   }
@@ -338,16 +382,16 @@
     var mine = function (b) { return chosen.indexOf(Tres.modOf(b.attrs.path || '')) !== -1; };
     for (var e of await fs.readDir(data)) {
       if (!isTres(e)) continue;
-      var p = j(data, e.name), t = Tres.parse(await fs.readTextFile(p)), n = 0, st = 0;
+      var p = j(data, e.name), t = Tres.parse(await fs.readTextFile(p)), n = 0, st = 0, fit = 0;
       t.ext().filter(function (b) { return b.attrs.type === 'Resource' && mine(b) && rescueMods.indexOf(Tres.modOf(b.attrs.path || '')) !== -1; }).forEach(function (b) {
-        modSlots(t, e.name, b.attrs.id).forEach(function (x) { x.rescue.forEach(function (r) { r.mod = Tres.modOf(b.attrs.path || ''); saved.push(r); }); });
+        modSlots(t, e.name, b.attrs.id).forEach(function (x) { x.rescue.forEach(function (r) { r.mod = Tres.modOf(b.attrs.path || ''); r.nested = r.nested.filter(function (p) { return chosen.indexOf(Tres.modOf(p)) === -1; }); saved.push(r); }); });
       });
-      t.ext().filter(function (b) { return b.attrs.type === 'Resource' && mine(b); }).forEach(function (b) { var r = t.removeItemsUsing(b.attrs.id); n += r.slots.length; st += r.children.length; });
+      t.ext().filter(function (b) { return b.attrs.type === 'Resource' && mine(b); }).forEach(function (b) { var r = t.removeItemsUsing(b.attrs.id); n += r.slots.length; st += r.children.length; fit += r.fitted; });
       left += t.ext().filter(mine).length;
       var nb = fixBroken ? repairBroken(t) : 0;
-      if (!n && !nb) continue;
+      if (!n && !nb && !fit) continue;
       var bad = t.validate(); if (bad.length) throw new Error(e.name + ': ' + bad[0]);
-      await fs.writeTextFile(p, t.serialize()); done.push(e.name + ' (' + (n ? n + (st ? ' + ' + st + ' stored inside' : '') : '') + (nb ? (n ? ' + ' : '') + nb + ' broken' : '') + ')');
+      await fs.writeTextFile(p, t.serialize()); done.push(e.name + ' (' + (n ? n + (st ? ' + ' + st + ' stored inside' : '') : '') + (nb ? (n ? ' + ' : '') + nb + ' broken' : '') + (fit ? (n || nb ? ' + ' : '') + fit + ' attachment' + (fit === 1 ? '' : 's') + ' taken off' : '') + ')');
     }
     if (saved.length) { try { rr = await rescueAdd(saved, tag, srcKey || 'live'); } catch (err) { try { await fs.remove(j(bakDir, meta.id), { recursive: true }); } catch (_) { /* leave it */ } throw new Error('Could not write the Rescue box, so nothing was changed: ' + niceErr(err)); } }
     return { meta: meta, done: done, left: left, rescued: rr.n, already: rr.dup };
@@ -373,16 +417,18 @@
       var kinds = {}, kindOrder = []; insideAll.forEach(function (p) { if (!kinds[p]) { kinds[p] = 1; kindOrder.push(p); } });
       var detail = order.length ? '<details class="mdet"><summary>Show what will be removed</summary><ul class="mlist">' + shown + (order.length > 40 ? '<li class="meta">...and ' + (order.length - 40) + ' more places</li>' : '') + '</ul>' +
         (m.stored ? '<div class="minside"><div class="meta">Stored inside them, and deleted with them (' + m.stored + '):</div><div class="qrow">' + itemChips(insideAll.slice(0, 400).filter(function (p, i, a) { return kindOrder.indexOf(p) < 30; })) + (kindOrder.length > 30 ? '<span class="meta">...and ' + (kindOrder.length - 30) + ' more kinds</span>' : '') + '</div></div>' : '') + '</details>' : '';
-      return '<div class="mcard"><label class="mh"><input type="checkbox" data-mod="' + esc(m.name) + '"' + (m.found ? '' : ' checked') + '> <b>' + esc(m.name) + '</b><span class="tag ' + (m.found ? '' : 'man') + '">' + (m.found ? 'Installed' : 'Not found') + '</span></label>' +
+      return '<div class="mcard"><label class="mh"><input type="checkbox" data-mod="' + esc(m.name) + '"' + (m.found || m.unsure ? '' : ' checked') + '> <b>' + esc(m.name) + '</b><span class="tag ' + (m.found ? '' : 'man') + '">' + (m.found ? 'Installed' : m.unsure ? 'Not sure' : 'Not found') + '</span></label>' +
+        (m.file && !m.underMods ? '<div class="meta">Folder provided by ' + esc(m.file) + '</div>' : '') +
+        (m.unsure ? '<div class="mwarn">Not ticked: some files in your mods folder could not be looked into (' + esc(mods.unread.join(', ')) + '), so this mod may still be installed.</div>' : '') +
         '<div class="meta">' + m.items + ' item' + (m.items === 1 ? '' : 's') + ' in ' + Object.keys(m.files).join(', ') + (m.other ? ' &middot; ' + m.other + ' mod data reference' + (m.other === 1 ? '' : 's') + ' (the mod&rsquo;s own data, not items)' : '') + '</div>' +
         (m.stored ? '<div class="mwarn">Removing these also deletes <b>' + m.stored + ' item' + (m.stored === 1 ? '' : 's') + ' stored inside them</b>, such as things kept in this mod&rsquo;s furniture. Open the list to see them first.</div>' : '') +
         (m.rescuable ? '<label class="mresc"><input type="checkbox" data-rescue="' + esc(m.name) + '"> Move my items out first' + EXTAG + ' <span class="meta">(' + m.rescuable + ' of ' + m.stored + ' go to the Rescue box; items from mods and items that hold other items cannot be saved)</span></label>' : '') + detail + '</div>';
     }).join('');
-    var miss = mods.filter(function (m) { return !m.found; }), bk = mods.broken || [], bfiles = {};
+    var miss = mods.filter(function (m) { return !m.found && !m.unsure; }), bk = mods.broken || [], bfiles = {};
     bk.forEach(function (x) { bfiles[x.file] = 1; });
     var brokenCard = bk.length ? '<div class="mcard"><label class="mh"><input type="checkbox" data-broken checked> <b>Broken items</b><span class="tag man">' + bk.length + ' found</span></label><div class="meta">' + bk.length + ' entr' + (bk.length === 1 ? 'y' : 'ies') + ' with missing data in ' + Object.keys(bfiles).join(', ') + '</div><div class="mwarn">These entries point at data that is not in the save, so the game cannot load them properly. Cleaning removes only these entries and touches nothing else.</div><details class="mdet"><summary>Show what will be removed</summary><ul class="mlist">' + bk.slice(0, 40).map(function (x) { return '<li>' + esc(x.label) + '</li>'; }).join('') + (bk.length > 40 ? '<li class="meta">...and ' + (bk.length - 40) + ' more</li>' : '') + '</ul></details></div>' : '';
     var boxCard = boxErr ? '<div class="mcard rbox"><div class="mh"><b>Rescue box</b><span class="tag man">Problem</span></div><div class="meta">The Rescue box file could not be read (' + esc(boxErr) + '). It was left as it is. Creating a cleaned copy with "Move my items out first" will stop until this is fixed.</div></div>' : box.length ? '<div class="mcard rbox"><div class="mh"><b>Rescue box</b><span class="tag">' + box.length + ' item' + (box.length === 1 ? '' : 's') + '</span>' + EXTAG + RL + '</div><div class="meta">Items taken out of removed mod furniture. They are kept inside Quartermaster, not in your save. To put them back, open Inventory or Shelter, turn on Edit mode and drag them from the Rescue box card onto a container.</div><details class="mdet"><summary>Show what is in the box</summary><div class="qrow">' + itemChips(box.map(function (x) { return x.path; })) + '</div></details><div class="rbtn"><button data-act="rbox-clear">Empty the box</button></div></div>' : '';
-    var note = (mods.length || bk.length) ? '<p class="meta rsum">' + (mods.length ? (miss.length ? miss.length + ' of ' + mods.length + ' mod' + (mods.length === 1 ? '' : 's') + ' not found in your mods folder (ticked below). ' : 'All mods were found in your mods folder. ') : '') + (bk.length ? '' : 'No broken items found. ') + 'Nothing is removed until you press Create cleaned copy.</p>' : '';
+    var note = (mods.length || bk.length) ? '<p class="meta rsum">' + (mods.length ? (mods.some(function (m) { return m.unsure; }) && !miss.length ? 'Some mods could not be checked (see below). ' : miss.length ? miss.length + ' of ' + mods.length + ' mod' + (mods.length === 1 ? '' : 's') + ' not found in your mods folder (ticked below). ' : 'All mods were found in your mods folder. ') : '') + (bk.length ? '' : 'No broken items found. ') + 'Nothing is removed until you press Create cleaned copy.</p>' : '';
     v.innerHTML = head + '<div class="bar"><select id="rsrc">' + opts + '</select><span class="sp"></span><button data-act="clean" class="pri"' + (mods.length || bk.length ? '' : ' disabled') + '>Create cleaned copy</button></div>' + note +
       boxCard + ((brokenCard + rows) || '<div class="empty">Nothing to repair: no items from mods and no broken items were found in this save.</div>');
     fillIcons();
@@ -415,13 +461,15 @@
         if (!f) throw new Error('No .pck file found in the game folder');
         var p = j(gameDir, f.name), rdr = pckReader(p, (await fs.stat(p)).size);
         IC.pack = await Pck.open(rdr); IC.idx = Pck.iconIndex(IC.pack); IC.close = rdr.close;
+        var roots = {}; (IC.pack.names || []).forEach(function (n) { if (n.indexOf('/') > 0) roots[n.split('/')[0].toLowerCase()] = true; });
+        Tres.baseRoots = roots.items ? roots : null;   // only trust a file list that looks like the game's
         return IC.pack;
       } finally { IC.busy = null; }
     })();
     return IC.busy;
   }
   function niceErr(e) { var m = String(e && e.message || e); var fp = /forbidden path:\s*(.+?),\s*maybe it is not allowed/i.exec(m); if (fp && !(gameDir && fp[1].toLowerCase().indexOf(gameDir.toLowerCase()) === 0)) { var perm = (/for `([^`]+)`/.exec(m) || [])[1]; return 'Quartermaster is not allowed to use "' + fp[1] + '"' + (perm ? ' (' + perm + ')' : '') + '. Choose the folder again in Settings; if that does not help, use Settings > Troubleshooting.'; } if (/cannot find the path|os error 3|No such file/i.test(m)) return 'the game folder was not found at this location, so choose it again'; if (/os error 5|access is denied|permission denied/i.test(m)) return 'Windows denied access (a file may be Read-only or in use by another program): ' + m; return /forbidden path|not allowed on the scope/i.test(m) ? 'the app no longer has permission to read the game folder (it is not remembered between launches), so choose the folder again' : m; }
-  function iconReset() { try { if (IC.close) IC.close(); } catch (e) {} IC = { pack: null, idx: null, url: {}, busy: null, fail: '', close: null }; }
+  function iconReset() { Tres.baseRoots = null; try { if (IC.close) IC.close(); } catch (e) {} IC = { pack: null, idx: null, url: {}, busy: null, fail: '', close: null }; }
   function toUrl(tex) { var c = document.createElement('canvas'); c.width = tex.width; c.height = tex.height; c.getContext('2d').putImageData(new ImageData(tex.rgba, tex.width, tex.height), 0, 0); return c.toDataURL('image/png'); }
   async function fillIcons() {
     var imgs = Array.prototype.slice.call(document.querySelectorAll('#view img[data-ic]'));

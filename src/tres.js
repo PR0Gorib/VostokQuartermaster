@@ -104,10 +104,19 @@
 
   // readable name from an item path: res://Items/Food/Canned_Pineapple/Canned_Pineapple.tres -> "Canned Pineapple"
   Tres.itemName = function (path) {
-    var f = path.split('/').pop().replace(/\.tres$/i, '').replace(/_/g, ' ');
+    var parts = path.split('/'), f = parts.pop().replace(/\.tres$/i, '');
+    if (f === 'Item' && parts.length > 2) f = parts.pop();   // some mods name every definition Item.tres
+    f = f.replace(/_/g, ' ');
     return f;
   };
-  Tres.modOf = function (path) { var m = MOD_PATH_RE.exec(path); return m ? m[1] : null; };
+  // top folders of the base game (lower case), filled in by the app from RTV.pck. Some mods put their folders straight
+  // under res:// instead of res://mods/; with this set, any top folder the game does not have belongs to a mod.
+  Tres.baseRoots = null;
+  Tres.modOf = function (path) {
+    var m = MOD_PATH_RE.exec(path); if (m) return m[1];
+    var r = Tres.baseRoots && /^res:\/\/([^\/]+)\//i.exec(path);
+    return r && !Tres.baseRoots[r[1].toLowerCase()] ? r[1] : null;
+  };
 
   // every res:// dependency, with the mod it belongs to (null = base game)
   Tres.prototype.dependencies = function () {
@@ -150,7 +159,7 @@
   // Remove every item slot that uses ext_resource `extId` (plus anything nested/stored inside those slots),
   // then drop the now unused ext_resource. Returns a report of what was removed.
   Tres.prototype.removeItemsUsing = function (extId) {
-    var self = this, report = { slots: [], children: [], ext: null };
+    var self = this, report = { slots: [], children: [], fitted: 0, ext: null };
     var target = this.extById(extId);
     if (!target) throw new Error('No ext_resource with id ' + extId);
     report.ext = { id: extId, path: target.attrs.path };
@@ -172,7 +181,24 @@
       });
     }
 
-    doomed.forEach(function (sid) {
+    // a loose item is a wrapper around its slot: without this the wrapper would stay behind with no item data
+    var wrappers = this.subs().filter(function (b) {
+      var sd = /^SubResource\("([^"]+)"\)/.exec(self.get(b, 'slotData') || '');
+      return sd && doomed.indexOf(sd[1]) !== -1 && doomed.indexOf(b.attrs.id) === -1;
+    }).map(function (b) { return b.attrs.id; });
+
+    // fitted to another item (suppressor, optic, magazine, plate): take off only that part and keep the item
+    var token = 'ExtResource("' + extId + '")';
+    this.subs().forEach(function (b) {
+      if (doomed.indexOf(b.attrs.id) !== -1) return;
+      var raw = self.get(b, 'nested'); if (!raw || raw.slice(raw.indexOf('](') + 1).indexOf(token) === -1) return;
+      while (self.get(b, 'nested').slice(self.get(b, 'nested').indexOf('](') + 1).indexOf(token) !== -1) { self.removeRef(b, 'nested', token); report.fitted++; }
+      var file = String(target.attrs.path).split('res://').pop();
+      if (/magazine|drum/i.test(file) && self.get(b, 'amount') !== undefined) self.set(b, 'amount', '0');   // the rounds were in that magazine
+      if (/armor_plate|armorplate/i.test(file) && self.get(b, 'condition') !== undefined) self.set(b, 'condition', '0');   // a rig's condition is its plate's
+    });
+
+    doomed.concat(wrappers).forEach(function (sid) {
       removeFromArrays(self, sid);
       var blk = self.subById(sid);
       if (blk) self.blocks.splice(self.blocks.indexOf(blk), 1);

@@ -181,14 +181,14 @@
   }
   async function scanDir(dir) {
     try { await iconPack(); } catch (_) { /* without the game files only res://mods/ is recognised */ }
-    var entries = await fs.readDir(modsDir), inside = await modContents(entries);
+    var entries = modsDir ? await fs.readDir(modsDir) : [];   // no game folder: only the broken-item check can run
     var have = entries.map(function (e) { return normName(e.name); }), mods = {}, broken = [];
     for (var e of await fs.readDir(dir)) {
       if (!isTres(e)) continue;
       var txt = await fs.readTextFile(j(dir, e.name)), t = Tres.parse(txt);
       try { broken = broken.concat(brokenIn(t, e.name)); } catch (_) { /* the check is optional */ }
       t.dependencies().forEach(function (d) {
-        if (!d.mod) return;
+        if (!modsDir || !d.mod) return;
         var m = mods[d.mod] || (mods[d.mod] = { name: d.mod, items: 0, stored: 0, rescuable: 0, other: 0, files: {}, list: [] });
         if (/^res:\/\/mods\//i.test(d.path)) m.underMods = true;
         if (d.type === 'Resource') {
@@ -199,6 +199,8 @@
         m.files[e.name] = 1;
       });
     }
+    // archives are only opened when the save uses a folder outside res://mods/: for the rest the file name is enough
+    var inside = Object.keys(mods).some(function (k) { return !mods[k].underMods; }) ? await modContents(entries) : { by: {}, unread: [] };
     var res = Object.keys(mods).sort().map(function (k) {
       var m = mods[k], n = normName(k); m.file = inside.by[k.toLowerCase()] || '';
       m.found = !!m.file || have.some(function (h) { return h === n || (n.length > 3 && h.indexOf(n) !== -1); });
@@ -398,7 +400,6 @@
   }
   async function renderRepair() {
     var v = pageEl('repair'), head = '<h1>Repair</h1><p class="sub">Finds items from mods that are no longer installed and removes them into a cleaned copy. Your live save is never changed.</p>';
-    if (!modsDir) { v.innerHTML = head + '<div class="empty">Choose the <b>game folder</b> first (it contains the <b>mods</b> folder).<br><br><button data-act="pickgame" class="pri">Choose game folder</button></div>'; return; }
     var l = await list(), mods;
     if (RS.src !== 'live' && !l.some(function (m) { return m.id === RS.src; })) RS.src = 'live';
     var srcDir = RS.src === 'live' ? saveDir : j(j(bakDir, RS.src), 'data');
@@ -419,18 +420,19 @@
         (m.stored ? '<div class="minside"><div class="meta">Stored inside them, and deleted with them (' + m.stored + '):</div><div class="qrow">' + itemChips(insideAll.slice(0, 400).filter(function (p, i, a) { return kindOrder.indexOf(p) < 30; })) + (kindOrder.length > 30 ? '<span class="meta">...and ' + (kindOrder.length - 30) + ' more kinds</span>' : '') + '</div></div>' : '') + '</details>' : '';
       return '<div class="mcard"><label class="mh"><input type="checkbox" data-mod="' + esc(m.name) + '"' + (m.found || m.unsure ? '' : ' checked') + '> <b>' + esc(m.name) + '</b><span class="tag ' + (m.found ? '' : 'man') + '">' + (m.found ? 'Installed' : m.unsure ? 'Not sure' : 'Not found') + '</span></label>' +
         (m.file && !m.underMods ? '<div class="meta">Folder provided by ' + esc(m.file) + '</div>' : '') +
-        (m.unsure ? '<div class="mwarn">Not ticked: some files in your mods folder could not be looked into (' + esc(mods.unread.join(', ')) + '), so this mod may still be installed.</div>' : '') +
+        (m.unsure ? '<div class="mwarn" title="' + esc(mods.unread.join(', ')) + '">Not ticked: ' + mods.unread.length + ' mod file' + (mods.unread.length === 1 ? '' : 's') + ' could not be read, so this may still be installed. Try choosing the game folder again in Settings.</div>' : '') +
         '<div class="meta">' + m.items + ' item' + (m.items === 1 ? '' : 's') + ' in ' + Object.keys(m.files).join(', ') + (m.other ? ' &middot; ' + m.other + ' mod data reference' + (m.other === 1 ? '' : 's') + ' (the mod&rsquo;s own data, not items)' : '') + '</div>' +
         (m.stored ? '<div class="mwarn">Removing these also deletes <b>' + m.stored + ' item' + (m.stored === 1 ? '' : 's') + ' stored inside them</b>, such as things kept in this mod&rsquo;s furniture. Open the list to see them first.</div>' : '') +
         (m.rescuable ? '<label class="mresc"><input type="checkbox" data-rescue="' + esc(m.name) + '"> Move my items out first' + EXTAG + ' <span class="meta">(' + m.rescuable + ' of ' + m.stored + ' go to the Rescue box; items from mods and items that hold other items cannot be saved)</span></label>' : '') + detail + '</div>';
     }).join('');
+    var gameCard = modsDir ? '' : '<div class="mcard"><div class="mh"><b>Mod items not checked</b></div><div class="meta">Choose the game folder (it contains the mods folder) to also find items from mods you have removed. The broken-item check works without it.</div><div class="rbtn"><button data-act="pickgame">Choose game folder</button></div></div>';
     var miss = mods.filter(function (m) { return !m.found && !m.unsure; }), bk = mods.broken || [], bfiles = {};
     bk.forEach(function (x) { bfiles[x.file] = 1; });
     var brokenCard = bk.length ? '<div class="mcard"><label class="mh"><input type="checkbox" data-broken checked> <b>Broken items</b><span class="tag man">' + bk.length + ' found</span></label><div class="meta">' + bk.length + ' entr' + (bk.length === 1 ? 'y' : 'ies') + ' with missing data in ' + Object.keys(bfiles).join(', ') + '</div><div class="mwarn">These entries point at data that is not in the save, so the game cannot load them properly. Cleaning removes only these entries and touches nothing else.</div><details class="mdet"><summary>Show what will be removed</summary><ul class="mlist">' + bk.slice(0, 40).map(function (x) { return '<li>' + esc(x.label) + '</li>'; }).join('') + (bk.length > 40 ? '<li class="meta">...and ' + (bk.length - 40) + ' more</li>' : '') + '</ul></details></div>' : '';
     var boxCard = boxErr ? '<div class="mcard rbox"><div class="mh"><b>Rescue box</b><span class="tag man">Problem</span></div><div class="meta">The Rescue box file could not be read (' + esc(boxErr) + '). It was left as it is. Creating a cleaned copy with "Move my items out first" will stop until this is fixed.</div></div>' : box.length ? '<div class="mcard rbox"><div class="mh"><b>Rescue box</b><span class="tag">' + box.length + ' item' + (box.length === 1 ? '' : 's') + '</span>' + EXTAG + RL + '</div><div class="meta">Items taken out of removed mod furniture. They are kept inside Quartermaster, not in your save. To put them back, open Inventory or Shelter, turn on Edit mode and drag them from the Rescue box card onto a container.</div><details class="mdet"><summary>Show what is in the box</summary><div class="qrow">' + itemChips(box.map(function (x) { return x.path; })) + '</div></details><div class="rbtn"><button data-act="rbox-clear">Empty the box</button></div></div>' : '';
     var note = (mods.length || bk.length) ? '<p class="meta rsum">' + (mods.length ? (mods.some(function (m) { return m.unsure; }) && !miss.length ? 'Some mods could not be checked (see below). ' : miss.length ? miss.length + ' of ' + mods.length + ' mod' + (mods.length === 1 ? '' : 's') + ' not found in your mods folder (ticked below). ' : 'All mods were found in your mods folder. ') : '') + (bk.length ? '' : 'No broken items found. ') + 'Nothing is removed until you press Create cleaned copy.</p>' : '';
     v.innerHTML = head + '<div class="bar"><select id="rsrc">' + opts + '</select><span class="sp"></span><button data-act="clean" class="pri"' + (mods.length || bk.length ? '' : ' disabled') + '>Create cleaned copy</button></div>' + note +
-      boxCard + ((brokenCard + rows) || '<div class="empty">Nothing to repair: no items from mods and no broken items were found in this save.</div>');
+      gameCard + boxCard + ((brokenCard + rows) || '<div class="empty">' + (modsDir ? 'Nothing to repair: no items from mods and no broken items were found in this save.' : 'No broken items were found in this save.') + '</div>');
     fillIcons();
     $('#rsrc').value = RS.src;
   }
@@ -2487,7 +2489,7 @@
         for (var d of del) await fs.remove(j(bakDir, d.id), { recursive: true });
         toast(del.length + ' deleted');
       }
-      else if (act === 'pickgame') { var g = await T.dialog.open({ directory: true, defaultPath: gameDir || undefined, title: 'Choose the Road to Vostok game folder (the one with RTV.pck)' }); if (!g) return; GD_AUTO = false; setGame(g); localStorage.setItem('gameDir', g); iconReset(); }
+      else if (act === 'pickgame') { var g = await T.dialog.open({ directory: true, defaultPath: gameDir || undefined, title: 'Choose the Road to Vostok game folder (the one with RTV.pck)', recursive: true }); if (!g) return; GD_AUTO = false; setGame(g); localStorage.setItem('gameDir', g); iconReset(); }
       else if (act === 'clean') {
         var chosen = Array.prototype.filter.call(document.querySelectorAll('input[data-mod]'), function (c) { return c.checked; }).map(function (c) { return c.dataset.mod; });
         var fixBroken = !!document.querySelector('input[data-broken]:checked');
